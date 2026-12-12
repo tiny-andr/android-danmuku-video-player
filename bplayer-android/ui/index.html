@@ -139,14 +139,20 @@
   body.dragover #player { box-shadow: inset 0 0 0 3px rgba(139, 92, 246, .7); }
   /* 提示改成容器 + 动态节点：以前只有一个 toast 节点，后一条提示会改写前一条的文本并
      重置计时器，连发两条时用户只看得见最后一条（「已挂载字幕」被「同步完成」吃掉）。
-     容器只负责居中与排列，每条提示各自管自己的寿命和倒计时条。
+     容器只负责定位与排列，每条提示各自管自己的寿命和倒计时条。
      容器必须自己带层号：android-shell.js 注入的是 `.toast{z-index:200010!important}`，
      而子节点的 z-index 一旦进了容器的堆叠上下文就不再对外生效，所以容器得和它同级，
      才压得过 #mLoading(200005) / #mRecentActions(200006) / #mTop(100000)。
-     容器本身 pointer-events:none，只有 × 是 auto —— 否则整块区域会吃掉播放器手势。 */
+     容器本身 pointer-events:none，只有 × 是 auto —— 否则整块区域会吃掉播放器手势。
+     2026-12-13 用户要求：提示不再压在画面正中，改挂播放器左上角（顶栏 #mTop 之下，
+     66px 让开安全区 + 顶栏高度）。节点不能搬进 #stage：播放页的 .stage 是
+     position:fixed + z-index:99990 的堆叠上下文，搬进去提示会掉到 #mTop(100000) /
+     #mLoading(200005) / #mResumePrompt(200010) 之下被盖住；而播放页的 .stage 本来就是
+     inset:0 的全屏层，body 级 fixed 的左上角就是播放器左上角。 */
   .toast-stack {
-    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
-    display: flex; flex-direction: column; gap: 8px; align-items: center;
+    position: fixed; left: calc(env(safe-area-inset-left, 0px) + 16px);
+    top: calc(env(safe-area-inset-top, 0px) + 66px);
+    display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
     z-index: 200010; pointer-events: none; max-width: min(86vw, 560px);
   }
   .toast {
@@ -623,13 +629,57 @@
   /* ---- 应用设置（齿轮页）：音轨与字幕的自动转换都默认开 ---- */
   var SETTINGS_KEY = 'bplayer_settings';
   // 3：字幕自动转换改成默认开。
-  var SETTINGS_VER = 3;
-  var appSettings = { autoAudio: true, autoSubtitle: true, keepScreenOn: true };
+  // 4：循环方式（loop）进存档。默认「列表循环」—— 以前播完最后一集就自动停，没有开关可调。
+  var SETTINGS_VER = 4;
+  var appSettings = { autoAudio: true, autoSubtitle: true, keepScreenOn: true, loop: 'list' };
+
+  // 循环方式三档：决定「当前片播完之后去哪」。
+  // 默认列表循环（末集播完回到第一集）—— 旧行为是播完最后一集就停，没有开关可调。
+  var LOOP_MODES = [
+    { value: 'list', label: '列表循环' },
+    { value: 'one', label: '单集循环' },
+    { value: 'shuffle', label: '随机播放' },
+  ];
+  function isLoopMode(v) { return v === 'list' || v === 'one' || v === 'shuffle'; }
+  function loopLabel(v) {
+    for (var i = 0; i < LOOP_MODES.length; i++) if (LOOP_MODES[i].value === v) return LOOP_MODES[i].label;
+    return '列表循环';
+  }
+
+  /* 播完后的去向（纯函数，不碰 DOM / 不读全局状态，所以能离线单测）。
+   * 返回 >= 0 的集序号 = 换到那一集；调用方发现它等于当前集（或拿到 -1）就原地重播。
+   * cur / len 不合法（没有播放列表、当前片不在列表里）一律 -1：这时「列表」只有当前这一部，
+   * 任何一种循环方式都只能是原地重播，不存在「停下」。 */
+  function nextEpisodeIndex(mode, cur, len, rnd) {
+    if (!isLoopMode(mode)) mode = 'list';       // 存档被改坏 / 传了未知档位：按默认走
+    if (!(len > 0) || !(cur >= 0) || cur >= len) return -1;
+    if (mode === 'one') return cur;             // 单集循环：还是这一集
+    if (mode === 'shuffle') {
+      if (len === 1) return cur;                // 只有一集可挑
+      var r = typeof rnd === 'function' ? Number(rnd()) : Math.random();
+      r = r - Math.floor(r);                    // 夹进 [0,1)，NaN / 负数都落到 0
+      if (!(r >= 0) || r >= 1) r = 0;
+      // 在「除当前集以外的 len-1 个」里等概率挑：先在 0..len-2 里取，再跳过当前集的位置
+      var pick = Math.floor(r * (len - 1));
+      if (pick > len - 2) pick = len - 2;
+      if (pick >= cur) pick += 1;
+      return pick;
+    }
+    return (cur + 1) % len;                     // 列表循环：末集回到第一集
+  }
 
   function loadAppSettings() {
     try {
       var c = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
       if (c.ver === SETTINGS_VER) {
+        appSettings.autoAudio = !!c.autoAudio;
+        appSettings.autoSubtitle = !!c.autoSubtitle;
+        appSettings.keepScreenOn = c.keepScreenOn !== false;
+        if (isLoopMode(c.loop)) appSettings.loop = c.loop; // 白名单：存档被改坏就回默认
+        return;
+      }
+      // 3 版存档：用户真调过的三项照旧保留；循环方式这一版才加，落到新默认（列表循环）。
+      if (c.ver === 3) {
         appSettings.autoAudio = !!c.autoAudio;
         appSettings.autoSubtitle = !!c.autoSubtitle;
         appSettings.keepScreenOn = c.keepScreenOn !== false;
@@ -652,6 +702,7 @@
         autoAudio: appSettings.autoAudio,
         autoSubtitle: appSettings.autoSubtitle,
         keepScreenOn: appSettings.keepScreenOn,
+        loop: appSettings.loop,
         ver: SETTINGS_VER,
       }));
     } catch (e) { /* 忽略持久化失败 */ }
@@ -1074,6 +1125,7 @@
     });
 
     mountDensityControl();   // 弹幕密度入口挂在控制栏右列（齿轮左边）
+    mountLoopSetting();      // 循环方式：挂进齿轮菜单（Artplayer 自带 setting 面板）
 
     art.on('artplayerPluginDanmuku:config', function (opt) { saveConfig(opt); });
     art.on('artplayerPluginDanmuku:loaded', function (q) { debugQueue = q; });
@@ -1145,12 +1197,9 @@
     $('infobar').hidden = false;
     $('infoCount').textContent = list.length.toLocaleString() + ' 条';
     $('infoParse').textContent = ms + ' ms';
-    // 自动配对和手动加载合并成一条提示：以前「已自动加载同名弹幕」和「已装载 N 条」
-    // 前后脚各弹一次，一次开片就多占一格，看着像发生了两件事。
-    if (!window.AndroidPlayback) {
-      if (auto) toast('已自动加载同名弹幕 · ' + list.length.toLocaleString() + ' 条');
-      else toast('已装载 ' + list.length.toLocaleString() + ' 条弹幕');
-    }
+    // 自动配对不弹提示：每切一集都弹一条「已自动加载同名弹幕」只是遮挡画面，条数在
+    // 顶栏、信息卡和弹幕面板里一直可见；只有用户手动拖入 / 选择弹幕才给一条反馈。
+    if (!auto && !window.AndroidPlayback) toast('已装载 ' + list.length.toLocaleString() + ' 条弹幕');
   }
 
   /* 弹幕解析任务代际：切换视频/清空后，过期解析结果直接丢弃。
@@ -1422,6 +1471,35 @@
       toggleDensityPanel();
     });
     box.insertBefore(btn, box.firstChild);
+  }
+
+  // ---- 循环方式：挂进 Artplayer 自带的齿轮菜单（控制栏右下角那个 ⚙） ----
+  // 齿轮面板的条目只有两个来源：option.playbackRate / aspectRatio / flip / subtitleOffset
+  // 生成的内置项，和 option.settings / art.setting.add() 传进去的自定义项。
+  // 自己在控制栏塞一个按钮不会让它出现在齿轮里 —— 要进齿轮必须走 add()。
+  var LOOP_ICON = '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">' +
+    '<polyline points="17 1 21 5 17 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M3 11V9a4 4 0 0 1 4-4h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<polyline points="7 23 3 19 7 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M21 13v2a4 4 0 0 1-4 4H3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  function mountLoopSetting() {
+    art.setting.add({
+      width: art.constructor.SETTING_ITEM_WIDTH,
+      name: 'loop',
+      html: '循环方式',
+      icon: LOOP_ICON,
+      tooltip: loopLabel(appSettings.loop),   // 右侧显示当前档位，和「播放速度 / 正常」同一种样式
+      selector: LOOP_MODES.map(function (m) {
+        return { name: 'loop-' + m.value, value: m.value, html: m.label, default: m.value === appSettings.loop };
+      }),
+      // onSelect 挂在父项上：叶子被点时 Artplayer 先把父项 tooltip 设成叶子文案，再用这里的返回值覆盖
+      onSelect: function (item) {
+        appSettings.loop = item.value;
+        saveAppSettings();
+        return item.html;
+      }
+    });
   }
 
   function bindDensityPanel() {
@@ -2758,13 +2836,11 @@
         var pair = await invoke('pair_danmaku', { videoPath: pairPath });
         if (!ownsSidecar(danOwner, 'danmaku') || danmakuManual) return;
         if (pair) {
-          // 同名配对只有一个结果（xml 优先于 json），文件名没有辨识价值；
-          // 「自动加载」和「装载条数」并成一条，别再各弹一次。
+          // 同名配对只有一个结果（xml 优先于 json），文件名没有辨识价值。
           await desktopLoadDanmaku(pair.name, String(pair.text).replace(/^\uFEFF/, ''), danOwner, true);
         } else {
+          // 没配到也不弹「找不到同名弹幕」：每切一集弹一条只是遮挡画面。
           clearDanmaku();
-          // 用户刚打开的就是这部片，提示里再写一遍长片名只会把 toast 撑成两三行
-          if (!window.AndroidPlayback) toast('当前目录下找不到同名弹幕文件（.xml / .json）', 4200);
         }
       }
     }
@@ -3215,12 +3291,27 @@
       beginSidecar('danmaku', true); clearDanmaku(); activeDanmakuName = ''; $('danmakuStatus').textContent = '本片弹幕已清除，源文件未修改。';
     });
 
-    // 播完自动下一集
+    // 播完之后按循环方式决定去向（列表循环 / 单集循环 / 随机播放）。
+    // 以前这里只在「还有下一集」时切集，否则什么都不做（播完最后一集就停）。
+    // 现在任何一种循环方式都不能悄悄停住：换过去还是当前这一集（单集循环、列表只有一集）、
+    // 或者根本没有播放列表，都原地重播。
+    function replayCurrent() {
+      if (!art || !art.video) return;
+      try { art.currentTime = 0; } catch (e) { }
+      try { Promise.resolve(art.play()).catch(function () { }); } catch (e) { }
+    }
+
     window.__BplayerNext = function () {
-      if (currentEpIndex >= 0 && currentEpIndex + 1 < playlist.length) {
-        toast('自动播放下一集：' + clipName(playlist[currentEpIndex + 1].name));
-        desktopLoadVideo(playlist[currentEpIndex + 1].path, null, currentEpIndex + 1);
-      }
+      if (!currentVideoPath) return;
+      var next = nextEpisodeIndex(appSettings.loop, currentEpIndex, playlist.length, Math.random);
+      var ep = next >= 0 ? playlist[next] : null;
+      if (!ep || next === currentEpIndex) { replayCurrent(); return; }
+      // 自动换集不弹提示：画面自己就换了，片名在顶栏和信息卡里，弹出来只是遮挡画面。
+      // 换集失败（文件被删 / 网络盘断连）不能变成 unhandled rejection：
+      // 那样用户只会看到画面停住、没有任何提示。
+      Promise.resolve(desktopLoadVideo(ep.path, null, next)).catch(function (e) {
+        toast('切换失败：' + clipName(String(e), 40), 7000);
+      });
     };
 
     // 拖拽：Tauri 给真实路径（文件夹=播放列表；视频=零授权配对）
@@ -3234,8 +3325,7 @@
       var paths = p.paths;
       var st = await invoke('fs_stat', { path: paths[0] });
       if (st.kind === 'dir') {
-        var scan = await loadPlaylist(paths[0], true);
-        if (scan) toast('已加载播放列表「' + scan.label + '」· ' + playlist.length + ' 集');
+        await loadPlaylist(paths[0], true);   // 不弹「已加载播放列表」：集数在播放列表里一直可见
         return;
       }
       var video = null, dan = null, sub = null;

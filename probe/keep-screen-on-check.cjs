@@ -31,18 +31,22 @@ const migrated = initialize(JSON.stringify({ ver: 3, autoAudio: false, autoSubti
 assert.equal(migrated.context.appSettings.keepScreenOn, true);
 assert.equal(migrated.context.appSettings.autoAudio, false);
 assert.equal(migrated.context.appSettings.autoSubtitle, true);
+assert.equal(migrated.context.appSettings.loop, 'list', 'v3 archives fall back to the new loop default');
 
 const disabled = initialize(JSON.stringify({ ver: 3, autoAudio: false, autoSubtitle: true, keepScreenOn: false }));
 assert.equal(disabled.context.appSettings.keepScreenOn, false);
 assert.deepEqual(disabled.calls, [false]);
 vm.runInContext('saveAppSettings()', disabled.context);
 const persisted = JSON.parse(disabled.values.get('bplayer_settings'));
-assert.deepEqual(persisted, { ver: 3, autoAudio: false, autoSubtitle: true, keepScreenOn: false });
+assert.deepEqual(persisted, { ver: 4, autoAudio: false, autoSubtitle: true, keepScreenOn: false, loop: 'list' });
 assert.equal(initialize(JSON.stringify(persisted)).context.appSettings.keepScreenOn, false);
 
 vm.runInContext('appSettings.keepScreenOn = true; saveAppSettings(); applyKeepScreenOn()', disabled.context);
 assert.deepEqual(disabled.calls, [false, true]);
 assert.equal(JSON.parse(disabled.values.get('bplayer_settings')).keepScreenOn, true);
+
+assert.equal(initialize(JSON.stringify({ ver: 4, autoAudio: true, autoSubtitle: true, keepScreenOn: true, loop: 'shuffle' })).context.appSettings.loop, 'shuffle');
+assert.equal(initialize(JSON.stringify({ ver: 4, autoAudio: true, autoSubtitle: true, keepScreenOn: true, loop: 'off' })).context.appSettings.loop, 'list', 'Unknown loop modes fall back to the default');
 
 assert.equal(initialize('{broken').context.appSettings.keepScreenOn, true);
 assert.doesNotThrow(() => initialize(null, false));

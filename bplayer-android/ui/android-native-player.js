@@ -21,6 +21,15 @@
   var lastPush = { time: -1, duration: -1, paused: null, eof: false };
   // 上一次已知的画面宽度，用来判断「尺寸刚刚变得可用」这一次跃变
   var lastWidth = 0;
+  // mpv 开着 keep-open=yes：播到片尾文件不卸载，END_FILE 也就不会来（__mpvEndFile 等不到），
+  // 「播完」只能靠 eof-reached 的跃变自己补一发 ended，否则前端的循环方式再全也只是停在最后一帧。
+  // open()/close() 里先置真：上一部残留的 eof-reached 不能把刚打开的新片直接顶到下一集。
+  var eofSent = true;
+  function sendEnded() {
+    if (eofSent) return;
+    eofSent = true;
+    shim.emit('ended');
+  }
 
   function makeProvider() {
     return {
@@ -60,6 +69,8 @@
     var paused = bridge.paused();
     var eof = bridge.eof();
     var moved = Math.abs(time - lastPush.time) > 0.25;
+    // eof 一回落就重新武装：拖回片头、单集循环重播之后还得能再发一次 ended。
+    if (!eof) eofSent = false;
     // 暂停且时间没动、时长也没变时不必重复推送：垫片已经冻结在暂停点上。
     if (paused && !eof && !moved && duration === lastPush.duration) return;
     lastPush.time = time;
@@ -78,6 +89,8 @@
       height: height,
       bufferedEnd: duration
     });
+    // keep-open=yes 下 END_FILE 不会来（见文件头），播完只能在这里补 ended。
+    if (eof && duration > 0) sendEnded();
     // 垫片的 canplay 只在 duration 出现的那一帧发过一次，而那一刻 width 常常还是 0
     // （mpv 的 width 要等 VO 配置完）。「进入播放页」的判据要求 videoWidth 非零，
     // 不补这一发就再也没有第二次机会 —— 表现就是声音已经在放、画面一直挂着「正在缓冲视频…」。
@@ -113,7 +126,7 @@
       // mpv END_FILE: EOF=0, STOP=2, QUIT=3, ERROR=4
       if (reason === 0) {
         bridge.pause();
-        shim.emit('ended');
+        sendEnded();
       }
       pushState();
     };
@@ -170,6 +183,7 @@
     ensure();
     lastPush = { time: -1, duration: -1, paused: null, eof: false };
     lastWidth = 0;
+    eofSent = true;
     var ok = bridge.open(path, typeof startAt === 'number' ? startAt : -1);
     if (ok) {
       // Clear pause *before* mpv finishes loading: a pause that lands after loadfile but before
@@ -184,6 +198,7 @@
     bridge.stop();
     lastPush = { time: -1, duration: -1, paused: null, eof: false };
     lastWidth = 0;
+    eofSent = true;
     if (shim) shim.emit('pause');
   }
 
