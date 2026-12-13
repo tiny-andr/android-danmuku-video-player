@@ -43,9 +43,79 @@
     });
   }
 
+  // 线性扫描去注释：原 `<!--[\s\S]*?-->` 在「一堆 <!-- 却没有 -->」时会从每个起点扫到
+  // 结尾，退化成 O(n^2)。indexOf 顺序推进保证整体线性。
+  function stripComments(text) {
+    var out = "", i = 0;
+    while (i < text.length) {
+      var start = text.indexOf("<!--", i);
+      if (start < 0) return out + text.slice(i);
+      out += text.slice(i, start);
+      var end = text.indexOf("-->", start + 4);
+      if (end < 0) return out;
+      i = end + 3;
+    }
+    return out + text.slice(i);
+  }
+
+  // 线性删除 <script>…</script> / <style>…</style> 整块。原惰性正则
+  // `<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>` 遇到「一串 <script 但没有 > 或 </script>」会在
+  // 每个 `<script` 起点扫描到结尾，输入一大就退化成 O(n^2)，恶意字幕能把主线程卡死
+  // （CWE-1333）。indexOf 顺序推进保证线性；自闭合标签与未闭合的尖括号都按普通文本处理。
+  function stripBlock(text, tag) {
+    var lower = text.toLowerCase();
+    var open = "<" + tag, close = "</" + tag;
+    var out = "", i = 0;
+    while (i < text.length) {
+      var start = lower.indexOf(open, i);
+      if (start < 0) { out += text.slice(i); break; }
+      var boundary = text.charAt(start + open.length);
+      if (boundary && boundary !== ">" && boundary !== "/" && !/\s/.test(boundary)) {
+        out += text.slice(i, start + open.length);
+        i = start + open.length;
+        continue;
+      }
+      var gt = text.indexOf(">", start + open.length);
+      if (gt < 0) { out += text.slice(i); break; }
+      out += text.slice(i, start);
+      if (text.charAt(gt - 1) === "/") { i = gt + 1; continue; }
+      var closeStart = lower.indexOf(close, gt + 1);
+      if (closeStart < 0) { i = text.length; break; }
+      var closeEnd = lower.indexOf(">", closeStart + close.length);
+      i = closeEnd < 0 ? text.length : closeEnd + 1;
+    }
+    return out;
+  }
+
+  // 线性删除普通标签。原 `<[^>\n]*>` 在「一堆 < 但同行没有 >」时会为每个 < 扫到行尾/结尾，
+  // 同样退化成 O(n^2)。这里逐字符推进：一个 < 找到同行 > 就整段删掉；本行没有 > 就把这一行
+  // 剩余部分原样输出（都不可能有合法标签），保证整体线性。
+  function stripTags(text) {
+    var out = "", i = 0;
+    while (i < text.length) {
+      var ch = text.charAt(i);
+      if (ch !== "<") { out += ch; i++; continue; }
+      var j = i + 1, closed = -1;
+      while (j < text.length) {
+        var c = text.charAt(j);
+        if (c === "\n") break;
+        if (c === ">") { closed = j; break; }
+        j++;
+      }
+      if (closed >= 0) { i = closed + 1; continue; }
+      var nl = text.indexOf("\n", i);
+      if (nl < 0) { out += text.slice(i); break; }
+      out += text.slice(i, nl);
+      i = nl;
+    }
+    return out;
+  }
+
   function plainText(text) {
-    return entities(text.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
-      .replace(/<br\s*\/?\s*>/gi, "\n").replace(/<[^>\n]*>/g, ""))
+    var cleaned = stripBlock(stripBlock(stripComments(text), "script"), "style")
+      .replace(/<br\s*\/?\s*>/gi, "\n");
+    cleaned = stripTags(cleaned);
+    return entities(cleaned)
       .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
       .split("\n").map(function (line) { return line.trim(); }).filter(Boolean).join("\n").trim();
   }

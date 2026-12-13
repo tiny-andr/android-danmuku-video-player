@@ -65,12 +65,9 @@ internal class AndroidNetwork(
   }
 
   @JavascriptInterface
-  fun mediaUrl(path: String): String = if (closed) "" else runCatching { server.mediaUrl(path) }.getOrDefault("")
+  fun mediaUrl(path: String): String = if (closed || !trustedPage()) "" else runCatching { server.mediaUrl(path) }.getOrDefault("")
 
-  private fun trustedPage(): Boolean {
-    val uri = Uri.parse(webView.url ?: return false)
-    return uri.scheme == "http" && uri.host == "tauri.localhost" && (uri.port == -1 || uri.port == 80)
-  }
+  private fun trustedPage(): Boolean = BridgeOrigin.isTrusted(webView)
 
   private fun reply(id: String, envelope: JSONObject) {
     if (closed) return
@@ -150,12 +147,16 @@ internal class AndroidNetwork(
     return connections.run(source) { remote -> action(parsed, remote) }
   }
 
-  private fun listing(path: String, entries: List<RemoteEntry>): JSONObject = JSONObject().put("dir", path)
-    .put("entries", JSONArray().apply {
-      entries.filter { !it.name.startsWith('.') && validName(it.name) }
-        .sortedWith(compareByDescending<RemoteEntry> { it.directory }.thenBy { it.name.lowercase() })
-        .forEach { put(it.json(path)) }
-    })
+  // 目录项数量上限：恶意/异常共享目录返回超大列表时，别把整份 JSON 序列化进内存和 WebView
+  // （会 OOM/ANR）。截断后带 truncated 标记，前端可提示「只显示前 N 项」。
+  private fun listing(path: String, entries: List<RemoteEntry>): JSONObject {
+    val names = entries.filter { !it.name.startsWith('.') && validName(it.name) }
+      .sortedWith(compareByDescending<RemoteEntry> { it.directory }.thenBy { it.name.lowercase() })
+    val capped = names.take(10000)
+    return JSONObject().put("dir", path)
+      .put("entries", JSONArray().apply { capped.forEach { put(it.json(path)) } })
+      .put("truncated", names.size > capped.size)
+  }
 
   private fun validName(name: String): Boolean = runCatching { NetworkPaths.child("", name) }.isSuccess
 
@@ -188,14 +189,17 @@ internal class AndroidNetwork(
   private fun scan(dir: String): JSONObject = withRemote(dir) { parsed, remote ->
     val entries = remote.list(parsed.relative)
     val episodes = JSONArray()
-    candidates(entries).filter {
+    val matched = candidates(entries).filter {
       extension(it.name) in setOf("mp4", "m4v", "webm", "mov", "mkv", "avi", "ts", "flv", "wmv", "mpg", "mpeg") &&
         !base(it.name).endsWith(" (aac)") && !base(it.name).endsWith(" (aac).tmp")
-    }.sortedBy { it.name.lowercase() }.forEach { entry ->
+    }.sortedBy { it.name.lowercase() }
+    val capped = matched.take(10000)
+    capped.forEach { entry ->
       episodes.put(JSONObject().put("name", entry.name).put("path", NetworkPaths.child(parsed.virtual, entry.name))
         .put("size", entry.size).put("danmaku", danmaku(entries, entry.name)?.name ?: JSONObject.NULL))
     }
-    JSONObject().put("label", parsed.relative.substringAfterLast('/').ifEmpty { store.get(parsed.id).name }).put("episodes", episodes)
+    JSONObject().put("label", parsed.relative.substringAfterLast('/').ifEmpty { store.get(parsed.id).name })
+      .put("episodes", episodes).put("truncated", matched.size > capped.size)
   }
 
   private fun pair(videoPath: String): JSONObject? = withRemote(videoPath) { parsed, remote ->

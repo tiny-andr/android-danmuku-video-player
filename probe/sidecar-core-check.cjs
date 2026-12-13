@@ -122,4 +122,17 @@ group('Automatic selection uses filename ownership, preference, default and stab
   assert.equal(sidecars.pickSubtitle([], 'Movie.mkv', 'auto'), null);
   assert.equal(sidecars.pickSubtitle(null, 'Movie.mkv', 'auto'), null);
 });
+group('Hostile subtitle cannot trigger quadratic regex work (linear tag stripping)', () => {
+  // 一串「<script」但既没有 '>' 也没有 '</script>'：旧的惰性正则会从每个起点扫到结尾，退化成 O(n^2)。
+  const adversarial = 'A' + '<script'.repeat(200000);
+  const started = Date.now();
+  const output = sidecars.toVtt(textCue(adversarial), 'srt');
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 2000, 'plainText must stay linear, took ' + elapsed + 'ms');
+  assert.match(output, /WEBVTT/);
+  assert(!output.includes('<script'));
+  // 自闭合与未闭合的尖括号按普通标签/文本处理，不能吞掉后续正文。
+  const mixed = sidecars.toVtt(textCue('A<script/>B<i>C</i>D<foo'), 'srt');
+  assert(mixed.includes('ABCD&lt;foo'), mixed);
+});
 console.log('Sidecar core: ' + groups + ' groups passed');

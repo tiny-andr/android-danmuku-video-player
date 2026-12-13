@@ -163,13 +163,13 @@ internal class UpdateChecker(
     }
   }
 
-  /** 供 JS 轮询的只读状态快照（不阻塞、不联网）。 */
+  /** 供 JS 轮询的只读状态快照（不阻塞、不联网）。只回自家页面，别把更新状态喂给外部网页。 */
   @JavascriptInterface
-  fun state(): String = runCatching { stateJson() }.getOrDefault("{}")
+  fun state(): String = if (!trustedPage()) "{}" else runCatching { stateJson() }.getOrDefault("{}")
 
   /** 当前版本号（例如 0.1.0），供前端显示。 */
   @JavascriptInterface
-  fun versionName(): String = currentVersion
+  fun versionName(): String = if (!trustedPage()) "" else currentVersion
 
   private fun submit(id: String, block: () -> Snapshot) {
     if (!beginChain()) {
@@ -728,10 +728,7 @@ internal class UpdateChecker(
     return error.message?.takeIf { it.isNotBlank() } ?: "更新失败（${error.javaClass.simpleName}）"
   }
 
-  private fun trustedPage(): Boolean {
-    val uri = Uri.parse(webView.url ?: return false)
-    return uri.scheme == "http" && uri.host == "tauri.localhost" && (uri.port == -1 || uri.port == 80)
-  }
+  private fun trustedPage(): Boolean = BridgeOrigin.isTrusted(webView)
 
   private fun reply(id: String, ok: Boolean, value: Any?) {
     if (closed) return

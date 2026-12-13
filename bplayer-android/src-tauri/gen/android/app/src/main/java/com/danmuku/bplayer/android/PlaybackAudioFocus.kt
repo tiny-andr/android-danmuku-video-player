@@ -97,10 +97,13 @@ internal class PlaybackAudioFocus(context: Context, private val webView: WebView
     registered = true
   }
 
+  /** 只接受自家页面（http://tauri.localhost）发来的调用，与其它 JS 桥口径一致。 */
+  private fun trustedPage(): Boolean = BridgeOrigin.isTrusted(webView)
+
   /** 授予播放会话并申请系统音频焦点；被拒时调用方不应开始播放。 */
   @JavascriptInterface
   fun requestFocus(): Boolean {
-    if (closed || state.begin() == null) return false
+    if (closed || !trustedPage() || state.begin() == null) return false
     val request = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
       .setAudioAttributes(
         AudioAttributes.Builder()
@@ -117,6 +120,7 @@ internal class PlaybackAudioFocus(context: Context, private val webView: WebView
   /** 页面暂停、退出或换片时结束会话并交还焦点。 */
   @JavascriptInterface
   fun abandonFocus() {
+    if (!trustedPage()) return
     state.abandon()
     abandonSystemFocus()
   }

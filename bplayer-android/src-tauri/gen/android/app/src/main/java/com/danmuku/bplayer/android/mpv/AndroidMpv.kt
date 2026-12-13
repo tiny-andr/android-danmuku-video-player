@@ -3,6 +3,7 @@ package com.danmuku.bplayer.android.mpv
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
+import android.net.Uri
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import dev.jdtech.mpv.MPVLib
@@ -35,11 +36,20 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
         }
     }
 
+    /**
+     * 只接受自家页面（http://tauri.localhost）发来的调用，口径与 AndroidNetwork / AndroidThumbnails /
+     * UpdateChecker 的 trustedPage 一致。外部网页即使被加载进 WebView，也拿不到「加载任意本地文件 /
+     * 网络地址」和「读媒体元信息」这几个能力。热路径的只读 getter（timePos/volume…）故意不查来源：
+     * 每帧读一次 URL 不划算，而且它们不泄露也不越权。
+     */
+    private fun trustedPage(): Boolean = com.danmuku.bplayer.android.BridgeOrigin.isTrusted(webView)
+
     @JavascriptInterface
     fun ready(): Boolean = view.lib != null
 
     @JavascriptInterface
     fun open(path: String, startAt: Double): Boolean {
+        if (!trustedPage()) return false
         val lib = view.lib ?: return false
         view.open(path, startAt)
         return true
@@ -108,7 +118,7 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
 
     /** Raw mpv `track-list` JSON; the front end owns the shape it needs. */
     @JavascriptInterface
-    fun tracks(): String = view.lib?.getPropertyString("track-list") ?: "[]"
+    fun tracks(): String = if (!trustedPage()) "[]" else view.lib?.getPropertyString("track-list") ?: "[]"
 
     @JavascriptInterface
     fun vid(): Int = view.lib?.getPropertyInt("vid") ?: 0
@@ -146,6 +156,7 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
 
     @JavascriptInterface
     fun addSub(path: String, select: Boolean): Boolean {
+        if (!trustedPage()) return false
         val lib = view.lib ?: return false
         val args = if (select) arrayOf("sub-add", path, "select") else arrayOf("sub-add", path, "auto")
         lib.command(args)
@@ -154,6 +165,7 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
 
     @JavascriptInterface
     fun addAudio(path: String, select: Boolean): Boolean {
+        if (!trustedPage()) return false
         val lib = view.lib ?: return false
         val args = if (select) arrayOf("audio-add", path, "select") else arrayOf("audio-add", path, "auto")
         lib.command(args)
@@ -202,6 +214,7 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
      */
     @JavascriptInterface
     fun subStyle(): String {
+        if (!trustedPage()) return "blocked"
         val lib = view.lib ?: return "no-mpv"
         fun read(key: String): String = runCatching { lib.getPropertyString(key) ?: "-" }.getOrDefault("-")
         return "sub-delay=" + read("sub-delay") +
@@ -231,6 +244,7 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
      */
     @JavascriptInterface
     fun setVideoRotation(degrees: Int) {
+        if (!trustedPage()) return
         view.post {
             // 交给 mpv 自己转，而不是对 TextureView 套 Matrix：
             // 用 Matrix 转出来的是「已经把画面 contain 进竖窗口的位图」再旋转，
@@ -244,6 +258,7 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
 
     @JavascriptInterface
     fun stop() {
+        if (!trustedPage()) return
         view.lib?.command(arrayOf("stop"))
     }
 
@@ -260,6 +275,7 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
      */
     @JavascriptInterface
     fun sampleContentBounds(token: Int): Boolean {
+        if (!trustedPage()) return false
         val lib = view.lib ?: return false
         if (!sampling.compareAndSet(false, true)) return false
         val file = File(view.context.cacheDir, "content-bounds.jpg")
@@ -369,11 +385,12 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
     fun hwdec(): String = view.lib?.getPropertyString("hwdec-current") ?: ""
 
     @JavascriptInterface
-    fun mediaTitle(): String = view.lib?.getPropertyString("media-title") ?: ""
+    fun mediaTitle(): String = if (!trustedPage()) "" else view.lib?.getPropertyString("media-title") ?: ""
 
     /** Picture-path diagnostic: is the video output configured against our surface? */
     @JavascriptInterface
     fun debug(): String {
+        if (!trustedPage()) return "blocked"
         val lib = view.lib ?: return "no-mpv"
         val vo = lib.getPropertyString("vo") ?: "-"
         val configured = lib.getPropertyString("vo-configured") ?: "-"
@@ -395,6 +412,7 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
      */
     @JavascriptInterface
     fun stats(): String {
+        if (!trustedPage()) return "{}"
         val lib = view.lib ?: return "{}"
         fun read(key: String): String =
             try { lib.getPropertyString(key) ?: "" } catch (_: Throwable) { "" }

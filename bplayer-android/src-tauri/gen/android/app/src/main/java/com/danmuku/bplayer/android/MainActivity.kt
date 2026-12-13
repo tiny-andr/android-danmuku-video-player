@@ -125,6 +125,9 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  /** 只接受自家页面（http://tauri.localhost）发来的调用，口径与 AndroidNetwork / UpdateChecker 一致。 */
+  private fun trustedPage(): Boolean = BridgeOrigin.isTrusted(webView)
+
   private fun controls(): String {
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     val min = if (Build.VERSION.SDK_INT >= 28) audio.getStreamMinVolume(AudioManager.STREAM_MUSIC) else 0
@@ -240,21 +243,26 @@ class MainActivity : TauriActivity() {
     updateChecker?.close()
     updateChecker = UpdateChecker(applicationContext, this, webView)
     webView.addJavascriptInterface(updateChecker!!, "AndroidUpdate")
-    // 播放页 JS 通过它控制系统栏；只暴露两个最小能力。
+    // 播放页 JS 通过它控制系统栏；只暴露最小能力。所有方法只接受自家页面（http://tauri.localhost）
+    // 发来的调用，与 AndroidNetwork / AndroidThumbnails / UpdateChecker 的 trustedPage 口径一致，
+    // 外部网页即使被加载进 WebView 也不能驱动这些原生动作。
     webView.addJavascriptInterface(object {
       @JavascriptInterface
       fun setImmersive(on: Boolean) {
+        if (!trustedPage()) return
         runOnUiThread { applyImmersive(on) }
       }
 
       @JavascriptInterface
       fun exitApp() {
+        if (!trustedPage()) return
         runOnUiThread { finish() }
       }
 
       /** 调试用：一次性读出手动覆盖、实际请求的方向、以及系统当前配置。 */
       @JavascriptInterface
       fun orientationState(): String {
+        if (!trustedPage()) return ""
         val accel = Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0)
         return "override=$playbackOrientationOverride" +
             " requested=$requestedOrientation" +
@@ -265,6 +273,7 @@ class MainActivity : TauriActivity() {
 
       @JavascriptInterface
       fun setPlaybackOrientation(direction: String) {
+        if (!trustedPage()) return
         if (direction !in setOf("", "portrait", "landscape")) return
         runOnUiThread {
           playbackOrientationOverride = direction
@@ -274,6 +283,7 @@ class MainActivity : TauriActivity() {
 
       @JavascriptInterface
       fun setVideoOrientation(width: Int, height: Int) {
+        if (!trustedPage()) return
         runOnUiThread {
           playbackShape = if (width <= 0 || height <= 0) "home" else if (width > height) "landscape" else "portrait"
           if (playbackShape == "home") {
@@ -287,6 +297,7 @@ class MainActivity : TauriActivity() {
 
       @JavascriptInterface
       fun setPlaybackActive(on: Boolean) {
+        if (!trustedPage()) return
         runOnUiThread {
           playbackActive = on
           applyKeepScreenOn()
@@ -295,6 +306,7 @@ class MainActivity : TauriActivity() {
 
       @JavascriptInterface
       fun setKeepScreenOn(on: Boolean) {
+        if (!trustedPage()) return
         runOnUiThread {
           keepScreenOn = on
           applyKeepScreenOn()
@@ -302,10 +314,11 @@ class MainActivity : TauriActivity() {
       }
 
       @JavascriptInterface
-      fun getPlaybackControls(): String = controls()
+      fun getPlaybackControls(): String = if (!trustedPage()) "{}" else controls()
 
       @JavascriptInterface
       fun setPlaybackBrightness(value: Float) {
+        if (!trustedPage()) return
         if (!value.isFinite()) return
         runOnUiThread {
           playbackBrightness = value.coerceIn(0.05f, 1f)
@@ -315,23 +328,25 @@ class MainActivity : TauriActivity() {
 
       @JavascriptInterface
       fun setPlaybackVolume(index: Int) {
+        if (!trustedPage()) return
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val min = if (Build.VERSION.SDK_INT >= 28) audio.getStreamMinVolume(AudioManager.STREAM_MUSIC) else 0
         runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, index.coerceIn(min, max), 0) }
       }
 
       @JavascriptInterface
-      fun hasAllFilesAccess(): Boolean = storageAccessGranted()
+      fun hasAllFilesAccess(): Boolean = if (!trustedPage()) false else storageAccessGranted()
 
       @JavascriptInterface
       fun requestAllFilesAccess() {
+        if (!trustedPage()) return
         runOnUiThread { requestStorageAccess() }
       }
 
       // 首页要在界面上标出这是调试包，不然 debug 和正式包装在一起时分不清。
       // 带上构建时间戳：两种包共用同一个 versionName，没有它就分不出手机上装的是哪次构建。
       @JavascriptInterface
-      fun buildKind(): String = (if (BuildConfig.DEBUG) "debug " else "") + BuildConfig.BUILD_STAMP
+      fun buildKind(): String = if (!trustedPage()) "" else (if (BuildConfig.DEBUG) "debug " else "") + BuildConfig.BUILD_STAMP
 
       /**
        * The video lives in its own surface below the page, so it has to be hidden explicitly
@@ -340,6 +355,7 @@ class MainActivity : TauriActivity() {
        */
       @JavascriptInterface
       fun setVideoVisible(on: Boolean) {
+        if (!trustedPage()) return
         runOnUiThread {
           mpvView?.visibility = if (on) View.VISIBLE else View.GONE
           // 离开播放页时把窗口帧率复位，别让 48/120Hz 之类的播放偏好留在首页。
