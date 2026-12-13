@@ -12,6 +12,8 @@ bplayer-android/src-tauri/gen/android/app/libs/
 # IDE
 .idea/
 *.iml
+# Trae HTML 预览/分享时自动生成的打包缓存，可随时重建
+.trae-html-share-packages/
 
 # 日志与临时截图
 *.log

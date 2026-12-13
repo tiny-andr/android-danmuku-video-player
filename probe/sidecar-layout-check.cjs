@@ -18,11 +18,11 @@ const path = require('node:path');
       await evaluate('new Promise(resolve=>setTimeout(resolve,150))');
       const panel = await evaluate(`(()=>{const panel=document.getElementById('subtitlePanel');return{rect:panel.getBoundingClientRect().toJSON(),overflow:panel.scrollWidth>panel.clientWidth+1,count:__BplayerDesktop.sidecars.subtitleCount}})()`);
       assert(panel.rect.left >= 0 && panel.rect.right <= width + 1); assert(panel.rect.top >= 0 && panel.rect.bottom <= height + 1); assert.equal(panel.overflow, false); assert.equal(panel.count, 2);
-      for (const id of ['btnPickSubtitle', 'subtitleDelay', 'subtitleDelayReset', 'subtitleFontSize', 'subtitleColor', 'subtitleOutline', 'subtitlePosition', 'subtitleLanguage', 'subtitleSave']) {
+      for (const id of ['btnPickSubtitle', 'subtitleDelay', 'subtitleDelayReset', 'subtitleFontSize', 'subtitleColor', 'subtitleOutline', 'subtitleLanguage']) {
         const result = await evaluate(`(()=>{const element=document.getElementById(${JSON.stringify(id)});element.scrollIntoView({block:'nearest'});const rect=element.getBoundingClientRect();return{rect:rect.toJSON(),hit:element.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))}})()`);
         assert(result.hit, id + ' must remain reachable at ' + width + 'x' + height);
       }
-      report.push({ width, height, reachableControls: 9 });
+      report.push({ width, height, reachableControls: 7 });
     }
     await call('Emulation.clearDeviceMetricsOverride', {});
     await evaluate('AndroidUI.setPlaybackOrientation("portrait");new Promise(resolve=>setTimeout(resolve,250))');

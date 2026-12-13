@@ -236,7 +236,6 @@
     return { fontSize: [18, 24, 30, 36].indexOf(value.fontSize) >= 0 ? value.fontSize : 18,
       color: COLORS.indexOf(color) >= 0 ? color : "#ffffff",
       outline: [0, 2, 4].indexOf(value.outline) >= 0 ? value.outline : 0,
-      position: value.position === "below" ? "below" : "inside",
       language: LANGUAGES.indexOf(value.language) >= 0 ? value.language : "auto" };
   }
 

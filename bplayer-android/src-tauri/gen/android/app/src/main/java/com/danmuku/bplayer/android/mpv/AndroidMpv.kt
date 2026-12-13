@@ -1,9 +1,13 @@
 package com.danmuku.bplayer.android.mpv
 
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.Matrix
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import dev.jdtech.mpv.MPVLib
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * JS bridge for the libmpv player.
@@ -16,6 +20,9 @@ import dev.jdtech.mpv.MPVLib
  * Times are seconds (mpv native unit). Callers stop polling once [ready] is false.
  */
 class AndroidMpv(private val view: MPVView, private val webView: WebView) {
+
+    /** 内容边界采样只允许一路在跑（截图 + 解码是异步的），结果回来之前重复请求直接丢弃。 */
+    private val sampling = AtomicBoolean(false)
 
     init {
         view.onEndFile = { reason, error ->
@@ -241,6 +248,103 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
     }
 
     /**
+     * 烧录黑边的内容边界检测：截一帧「只有画面」的图 —— mpv 的 `screenshot-to-file … video`
+     * 不带 subtitles / window 标志，所以既没有 libass / PGS 字幕，也没有窗口 letterbox，
+     * 正是「帧里真正有什么」。解码后从顶/底往中间数连续全黑行，得到内容在帧里的上下比例，
+     * 经 `window.__bplayerContentBounds(token, top, bottom)` 回推前端（top / bottom 为 null
+     * 表示整帧全黑或截不到帧，前端保持原值）。
+     *
+     * 截图是 mpv 异步落盘的，所以这里立刻返回；同一时刻只允许一路采样，结果回来之前再来的
+     * 请求直接丢弃（前端本来就按秒节流）。`token` 由前端按「当前是第几部片」给，上一部片
+     * 迟到的结果靠它作废。
+     */
+    @JavascriptInterface
+    fun sampleContentBounds(token: Int): Boolean {
+        val lib = view.lib ?: return false
+        if (!sampling.compareAndSet(false, true)) return false
+        val file = File(view.context.cacheDir, "content-bounds.jpg")
+        try { file.delete() } catch (_: Throwable) {}
+        try {
+            lib.command(arrayOf("screenshot-to-file", file.absolutePath, "video"))
+        } catch (_: Throwable) {
+            sampling.set(false)
+            return false
+        }
+        Thread {
+            // sampling 必须在 finally 里复位：readContentBounds 里任何异常（解码失败、
+            // getPixels 越界等）一旦逃出去，标志就永久卡在 true，之后每次采样都在
+            // compareAndSet 这一步直接返回 false，这台设备上就再也采不到黑边了。
+            var bounds: Pair<Double, Double>? = null
+            try {
+                bounds = readContentBounds(file)
+            } catch (_: Throwable) {
+                bounds = null
+            } finally {
+                try { file.delete() } catch (_: Throwable) {}
+                sampling.set(false)
+            }
+            val payload = if (bounds == null) "null,null" else bounds.first.toString() + "," + bounds.second.toString()
+            view.post {
+                webView.evaluateJavascript(
+                    "window.__bplayerContentBounds&&window.__bplayerContentBounds($token,$payload)", null
+                )
+            }
+        }.start()
+        return true
+    }
+
+    /** 读回上一条命令写出的截图，返回内容顶边 / 底边占帧高的比例；截不到帧或整帧全黑时返回 null。 */
+    private fun readContentBounds(file: File): Pair<Double, Double>? {
+        // mpv 异步写文件：等它出现且大小稳定（最多约 1.5 秒），别读到写了一半的图。
+        var lastSize = -1L
+        var stable = 0
+        val deadline = System.currentTimeMillis() + 1500
+        while (System.currentTimeMillis() < deadline) {
+            val size = if (file.exists()) file.length() else -1L
+            if (size > 0 && size == lastSize) {
+                if (++stable >= 3) break
+            } else {
+                stable = 0
+                lastSize = size
+            }
+            try { Thread.sleep(40) } catch (_: InterruptedException) { return null }
+        }
+        if (!file.exists() || file.length() <= 0L) return null
+        val probe = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, probe)
+        if (probe.outHeight <= 0) return null
+        // 只要 ~96 行的分辨率：按 2 的幂缩小，4K 帧也不会为这一次采样分配几十 MB。
+        var sample = 1
+        while (probe.outHeight / (sample * 2) >= CONTENT_ROWS) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath, options) ?: return null
+        try {
+            val width = bitmap.width
+            val height = bitmap.height
+            if (width <= 0 || height <= 0) return null
+            val row = IntArray(width)
+            fun rowHasContent(y: Int): Boolean {
+                bitmap.getPixels(row, 0, width, 0, y, width, 1)
+                for (x in 0 until width) {
+                    val pixel = row[x]
+                    if (Color.red(pixel) > CONTENT_ROW_LUMA || Color.green(pixel) > CONTENT_ROW_LUMA ||
+                        Color.blue(pixel) > CONTENT_ROW_LUMA
+                    ) return true
+                }
+                return false
+            }
+            var top = 0
+            while (top < height && !rowHasContent(top)) top++
+            var bottom = height
+            while (bottom > top && !rowHasContent(bottom - 1)) bottom--
+            if (top >= bottom) return null // 整帧全黑：这一帧不提供信息
+            return Pair(top.toDouble() / height, bottom.toDouble() / height)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    /**
      * 画面宽度。`width` 要等 VO 配置完才有值：7.5 GB 的 4K 片首帧解码慢，这段时间里它
      * 一直是 0，而前端的「进入播放页」判据要求 videoWidth 非零 —— 结果就是声音已经在放、
      * 画面还挂着「正在缓冲视频…」。按 `width → video-params/w → dwidth` 依次回退，
@@ -284,5 +388,9 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
 
     companion object {
         private val HEX_COLOR = Regex("^#[0-9a-fA-F]{6}$")
+        /** 缩略图行数：行分辨率约 1%，够把烧录黑边量出来。 */
+        private const val CONTENT_ROWS = 96
+        /** 一行里最亮的通道值超过它才算有内容（烧录黑边是纯黑）。 */
+        private const val CONTENT_ROW_LUMA = 30
     }
 }

@@ -75,6 +75,12 @@ class MPVView(context: Context) : TextureView(context), TextureView.SurfaceTextu
         // 在那条关系被实测清楚之前，先不自己做补偿。
         created.setOptionString("sub-scale-by-window", "yes")
         created.setOptionString("image-subs-video-resolution", "no")
+        // 切换字幕轨时，mpv 默认会向后 seek 到上一个视频关键帧（因为字幕流的关键帧
+        // 和视频关键帧不一定对齐）。PC 上文件在本地，这个 seek 瞬间完成，用户无感；
+        // Android 上如果文件在 NAS/SMB，seek 会触发 buffering，视频卡住 1-3 秒。
+        // `hr-seek=yes` 让 mpv 用高精度 seek（不强制对齐到关键帧），切换字幕时
+        // 直接从当前位置继续，不向后 seek，视频不卡。
+        created.setOptionString("hr-seek", "yes")
         created.init()
 
         created.requestLogMessages("warn")

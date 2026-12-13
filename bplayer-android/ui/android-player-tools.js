@@ -79,9 +79,13 @@
     var choices = node("div"); choices.id = "mResumeActions";
     // 想从头播直接把进度拖到 0 就行，单独给个按钮只是多一个误点入口。
     choices.appendChild(button("继续播放", "mResumeContinue", function () { chooseResume(true); }));
-    choices.appendChild(button("取消", "mResumeCancel", function () {
+    // 「取消」= 从头播放（2026-12-13 修复）：用户选文件夹进来，看到续播卡时点「取消」
+    // 的直觉是「不看上次的进度，从头来」，不是「退出播放回列表」。退出播放的入口是
+    // 顶栏的返回键，不该挤在续播卡里。chooseResume(false) 会清掉续播记录、把 currentTime
+    // 置 0 并 play()，正好符合「从头播放」的语义。
+    choices.appendChild(button("从头播放", "mResumeCancel", function () {
       stopResumeCountdown(); // 点任何按钮都立刻停表，不能再在用户离开后被自动继续
-      if (window.AndroidPlayback) window.AndroidPlayback.exit();
+      chooseResume(false);
     }));
     card.append(heading, name, position, choices); prompt.appendChild(card); document.body.appendChild(prompt);
     notice = node("div"); notice.id = "mPlaybackNotice"; notice.hidden = true; notice.setAttribute("role", "status"); document.body.appendChild(notice);

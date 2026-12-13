@@ -1,6 +1,10 @@
 (function (root) {
   "use strict";
 
+  // 字幕底边离画面底边 = 可见画面高的 5%（2026-12-13 从固定 12px 改成比例，同步桌面版）。
+  // 固定像素在小窗口里显得离底边远、4K 里又贴得几乎看不见。
+  var SUB_BOTTOM_RATIO = 0.05;
+
   function placement(options) {
     var width = options.width, height = options.height;
     var box = options.video;
@@ -15,12 +19,19 @@
     var right = Math.min(width, box.x + (box.width + drawWidth) / 2);
     var top = Math.max(0, box.y + (box.height - drawHeight) / 2);
     var bottom = Math.min(height, box.y + (box.height + drawHeight) / 2);
+    // 烧录黑边（2.39:1 压成 1080p，黑边在帧里）画面框量不出来，按检测到的内容边界
+    // （options.content = { top, bottom, sampled }，比例 0..1）把上下收窄到真实画面。
+    var content = options.content;
+    if (content && content.sampled) {
+      var picture = bottom - top;
+      top += picture * content.top;
+      bottom = top + picture * (content.bottom - content.top);
+    }
     var limit = Math.max(0, height - (options.controls || 0) - 12);
-    var textHeight = options.textHeight || 26;
-    var below = options.position === "below" && bottom + 8 + textHeight <= limit;
-    var anchor = below ? bottom + 8 + textHeight : Math.min(bottom - 12, limit);
+    var inset = Math.round((bottom - top) * SUB_BOTTOM_RATIO);
+    var anchor = Math.min(bottom - inset, limit);
     return { left: left, width: Math.max(0, right - left), bottom: Math.max(12, height - Math.max(top, anchor)),
-      maxHeight: Math.max(0, (below ? textHeight : anchor - top - 12)), position: below ? "below" : "inside" };
+      maxHeight: Math.max(0, anchor - top - inset) };
   }
 
   function create(art) {
@@ -32,7 +43,7 @@
     var lastText = "";
     var disposed = false;
     var frame = null;
-    var position = "inside";
+    var content = null; // 烧录黑边的内容边界 { top, bottom, sampled }，由 index.html 喂进来
     var host = art.template.$player;
     var observer = null;
     var mutation = null;
@@ -46,7 +57,7 @@
       var result = placement({ width: bounds.width, height: bounds.height,
         video: { x: media.left - bounds.left, y: media.top - bounds.top, width: media.width, height: media.height },
         videoWidth: video.videoWidth, videoHeight: video.videoHeight, fit: style.objectFit || "contain",
-        position: position, controls: controls, textHeight: container.scrollHeight });
+        content: content, controls: controls });
       art.subtitle.style({ position: "absolute", top: "auto", left: result.left + "px", right: "auto", width: result.width + "px",
         bottom: result.bottom + "px", maxHeight: result.maxHeight + "px", transform: "none", transition: "none" });
     }
@@ -139,7 +150,8 @@
     video.addEventListener("pause", stopFrames);
     return {
       load: load, cancelPending: cancelPending, clear: clear, setOffset: setOffset,
-      setPosition: function (value) { position = value === "below" ? "below" : "inside"; layout(); },
+      // 换片时传 null 复位；contentBounds 变化时由调用方再喂一次（内部立刻重排）。
+      setContent: function (value) { content = value && value.sampled ? value : null; layout(); },
       dispose: function () {
         clear(); disposed = true;
         if (observer) observer.disconnect();

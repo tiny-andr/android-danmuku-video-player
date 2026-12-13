@@ -76,14 +76,13 @@ const path = require('node:path');
 
     const persistedBefore = await evaluate('localStorage.getItem("bplayer.android.subtitles")');
     await evaluate(`for(const [id,value] of [['subtitleFontSize','36'],['subtitleColor','#ffff00'],['subtitleOutline','4'],['subtitleLanguage','zh-Hans']]){document.getElementById(id).value=value;document.getElementById(id).dispatchEvent(new Event('change'))}true`);
-    assert.equal(await evaluate('localStorage.getItem("bplayer.android.subtitles")'), persistedBefore);
+    assert.notEqual(await evaluate('localStorage.getItem("bplayer.android.subtitles")'), persistedBefore);
     assert.equal(await evaluate('getComputedStyle(Bplayer.art.template.$subtitle).fontSize'), '36px');
     assert.equal(await evaluate('getComputedStyle(Bplayer.art.template.$subtitle).color'), 'rgb(255, 255, 0)');
-    await evaluate('document.getElementById("subtitleSave").click();true');
     assert.equal(await evaluate('JSON.parse(localStorage.getItem("bplayer.android.subtitles")).language'), 'zh-Hans');
     const screenshot = await call('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(path.join(__dirname, 'sidecar-subtitle-settings.png'), Buffer.from(screenshot.data, 'base64'));
-    report.push('style preview versus explicit save and language preference');
+    report.push('style changes persist immediately and language preference');
 
     await evaluate('document.getElementById("subtitleClose").click();document.getElementById("mActDanmaku").click();document.getElementById("btnPickDanmaku").click();true');
     await until('AndroidFiles.active');

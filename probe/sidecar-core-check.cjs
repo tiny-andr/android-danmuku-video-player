@@ -94,9 +94,10 @@ group('Language detection recognizes only bracket labels and trailing canonical 
   }
 });
 group('Preferences are a fresh normalized whitelist without injected CSS', () => {
-  assert.deepEqual(sidecars.preferences(null), { fontSize: 18, color: '#ffffff', outline: 0, position: 'inside', language: 'auto' });
-  assert.deepEqual(sidecars.preferences({ fontSize: 36, color: '#FFFF00', outline: 4, position: 'below', language: 'zh-Hant', hidden: true }), { fontSize: 36, color: '#ffff00', outline: 4, position: 'below', language: 'zh-Hant' });
-  assert.deepEqual(sidecars.preferences({ fontSize: '30', color: 'red;display:none', outline: -1, language: 'xx' }), { fontSize: 18, color: '#ffffff', outline: 0, position: 'inside', language: 'auto' });
+  assert.deepEqual(sidecars.preferences(null), { fontSize: 18, color: '#ffffff', outline: 0, language: 'auto' });
+  // position 不再是偏好的一部分（2026-12-13 起字幕固定叠在画面内底部）：旧存档里的字段被白名单丢掉
+  assert.deepEqual(sidecars.preferences({ fontSize: 36, color: '#FFFF00', outline: 4, position: 'below', language: 'zh-Hant', hidden: true }), { fontSize: 36, color: '#ffff00', outline: 4, language: 'zh-Hant' });
+  assert.deepEqual(sidecars.preferences({ fontSize: '30', color: 'red;display:none', outline: -1, language: 'xx' }), { fontSize: 18, color: '#ffffff', outline: 0, language: 'auto' });
   for (const fontSize of [18, 24, 30, 36]) assert.equal(sidecars.preferences({ fontSize }).fontSize, fontSize);
   for (const outline of [0, 2, 4]) assert.equal(sidecars.preferences({ outline }).outline, outline);
   assert.equal(sidecars.preferences({ color: '#00ffff' }).color, '#00ffff');

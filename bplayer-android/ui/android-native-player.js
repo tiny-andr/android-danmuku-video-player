@@ -62,6 +62,96 @@
     return shim;
   }
 
+  // ---- 缓冲指示 ----
+  // 切字幕 / 拖进度条之后，mpv 要重新填 demuxer 缓存；文件在网络存储上时这段静帧能到
+  // 十秒左右，画面不动、也没有任何提示，用户只会以为播放器死了（2026-12-13 用户反馈）。
+  // 这里按两个信号给一个持续的「缓冲中」指示，缓冲一结束立刻收掉：
+  //   1) mpv 的 paused-for-cache（明确在等数据）；
+  //   2) 在播、没到片尾、时长已知，但时间连续不动（seek 之后 demuxer 在重新填充，
+  //      mpv 不一定标 paused-for-cache）。
+  // 都要过一小段延迟才显示，避免本地文件那种瞬间抖动闪一下。
+  var BUFFER_SHOW_DELAY = 400;
+  var STALL_SHOW_DELAY = 1500;
+  var bufferEl = null;
+  var bufferShown = false;
+  var bufferSince = 0;   // paused-for-cache 开始的时间戳，0 = 当前不在缓冲
+  var stalledSince = 0;  // 「在播但时间不动」开始的时间戳，0 = 当前没卡住
+
+  function ensureBufferEl() {
+    if (bufferEl) return bufferEl;
+    var doc = root.document;
+    var style = doc.createElement('style');
+    style.textContent =
+      '.apl-buffer{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);' +
+      'z-index:200004;pointer-events:none;display:flex;flex-direction:column;align-items:center;' +
+      'gap:10px;padding:16px 22px;border-radius:14px;background:rgba(0,0,0,.62);color:#fff;' +
+      'font-size:15px;line-height:1.4;text-align:center;max-width:min(80vw,320px)}' +
+      '.apl-buffer[hidden]{display:none!important}' +
+      '.apl-buffer-spin{width:26px;height:26px;border-radius:50%;' +
+      'border:3px solid rgba(255,255,255,.25);border-top-color:#fff;' +
+      'animation:apl-buffer-spin .8s linear infinite}' +
+      '@keyframes apl-buffer-spin{to{transform:rotate(360deg)}}' +
+      '.apl-buffer-sub{font-size:12px;color:rgba(255,255,255,.72)}';
+    (doc.head || doc.documentElement).appendChild(style);
+    var el = doc.createElement('div');
+    el.className = 'apl-buffer';
+    el.hidden = true;
+    var spin = doc.createElement('div');
+    spin.className = 'apl-buffer-spin';
+    var text = doc.createElement('div');
+    text.className = 'apl-buffer-text';
+    var sub = doc.createElement('div');
+    sub.className = 'apl-buffer-sub';
+    el.appendChild(spin);
+    el.appendChild(text);
+    el.appendChild(sub);
+    el._text = text;
+    el._sub = sub;
+    doc.body.appendChild(el);
+    bufferEl = el;
+    return el;
+  }
+
+  function showBuffer(text, sub) {
+    var el = ensureBufferEl();
+    if (el._text.textContent !== text) el._text.textContent = text;
+    if (el._sub.textContent !== sub) el._sub.textContent = sub;
+    if (el.hidden) el.hidden = false;
+    bufferShown = true;
+  }
+
+  function hideBuffer() {
+    bufferSince = 0;
+    stalledSince = 0;
+    if (!bufferShown) return;
+    bufferShown = false;
+    if (bufferEl) bufferEl.hidden = true;
+  }
+
+  function updateBufferIndicator(time, paused, eof, moved, duration) {
+    // 加载面板还在的时候（#mLoading 200005）不需要再叠一个缓冲指示。
+    var playback = root.AndroidPlayback;
+    if (playback && playback.loading) { hideBuffer(); return; }
+    var now = Date.now();
+    var caching = false;
+    try { caching = !!bridge.buffering(); } catch (e) { caching = false; }
+    if (caching) {
+      if (!bufferSince) bufferSince = now;
+      stalledSince = 0;
+    } else {
+      bufferSince = 0;
+      var stalled = !paused && !eof && !moved && duration > 0;
+      if (stalled) { if (!stalledSince) stalledSince = now; } else { stalledSince = 0; }
+    }
+    if (bufferSince && now - bufferSince >= BUFFER_SHOW_DELAY) {
+      showBuffer('缓冲中…', '正在读取数据，请稍候');
+    } else if (stalledSince && now - stalledSince >= STALL_SHOW_DELAY) {
+      showBuffer('加载中…', '正在定位画面，请稍候');
+    } else if (!bufferSince && !stalledSince) {
+      hideBuffer();
+    }
+  }
+
   function pushState() {
     if (!shim) return;
     var duration = bridge.duration();
@@ -69,6 +159,9 @@
     var paused = bridge.paused();
     var eof = bridge.eof();
     var moved = Math.abs(time - lastPush.time) > 0.25;
+    // 缓冲指示必须在下面的提前 return 之前更新：缓冲时时间不动、mpv 也可能报 pause，
+    // 提前 return 会让指示永远不更新。
+    updateBufferIndicator(time, paused, eof, moved, duration);
     // eof 一回落就重新武装：拖回片头、单集循环重播之后还得能再发一次 ended。
     if (!eof) eofSent = false;
     // 暂停且时间没动、时长也没变时不必重复推送：垫片已经冻结在暂停点上。
@@ -184,6 +277,7 @@
     lastPush = { time: -1, duration: -1, paused: null, eof: false };
     lastWidth = 0;
     eofSent = true;
+    hideBuffer(); // 上一部片残留的缓冲指示不能挂到新片上
     var ok = bridge.open(path, typeof startAt === 'number' ? startAt : -1);
     if (ok) {
       // Clear pause *before* mpv finishes loading: a pause that lands after loadfile but before
@@ -199,6 +293,7 @@
     lastPush = { time: -1, duration: -1, paused: null, eof: false };
     lastWidth = 0;
     eofSent = true;
+    hideBuffer();
     if (shim) shim.emit('pause');
   }
 

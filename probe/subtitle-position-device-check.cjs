@@ -16,25 +16,22 @@ const path = require('node:path');
     for (const [width, height] of [[845, 919], [415, 931], [931, 415], [720, 1200], [1200, 720], [845, 919]]) {
       await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2.55, mobile: true });
       for (const fit of ['contain', 'cover']) {
-        for (const position of ['inside', 'below']) {
-          await evaluate(`Bplayer.art.video.style.objectFit=${JSON.stringify(fit)};document.getElementById('subtitlePosition').value=${JSON.stringify(position)};document.getElementById('subtitlePosition').dispatchEvent(new Event('change'));new Promise(resolve=>setTimeout(resolve,120))`);
-          const result = await evaluate(`(()=>{const art=Bplayer.art,video=art.video,host=art.template.$player.getBoundingClientRect(),media=video.getBoundingClientRect(),sub=art.template.$subtitle.getBoundingClientRect();const scale=(getComputedStyle(video).objectFit==='cover'?Math.max:Math.min)(media.width/video.videoWidth,media.height/video.videoHeight);return{host:host.toJSON(),sub:sub.toJSON(),frameTop:Math.max(host.top,media.top+(media.height-video.videoHeight*scale)/2),frameBottom:Math.min(host.bottom,media.top+(media.height+video.videoHeight*scale)/2),text:art.template.$subtitle.textContent,time:art.currentTime,cues:__BplayerDesktop.sidecars.subtitleCount,ready:video.readyState,font:getComputedStyle(art.template.$subtitle).fontSize,shadow:getComputedStyle(art.template.$subtitle).textShadow,overflow:art.template.$subtitle.scrollHeight>art.template.$subtitle.clientHeight+1}})()`);
-          assert(result.text.includes('字幕测试'), JSON.stringify({ width, height, fit, position, result })); assert.equal(result.font, '18px'); assert.equal(result.shadow, 'none');
-          assert(result.sub.left >= result.host.left - 1 && result.sub.right <= result.host.right + 1);
-          assert(result.sub.top >= result.host.top - 1 && result.sub.bottom <= result.host.bottom - 11);
-          if (position === 'inside' || fit === 'cover') assert(Math.abs(result.sub.bottom - (result.frameBottom - 12)) <= 1.5, JSON.stringify(result));
-          else if (result.frameBottom + 8 + result.sub.height <= result.host.bottom - 12) assert(Math.abs(result.sub.top - (result.frameBottom + 8)) <= 1.5, JSON.stringify(result));
-          assert.equal(result.overflow, false);
-          report.push({ width, height, fit, position, subtitleTop: result.sub.top, subtitleBottom: result.sub.bottom });
-        }
+        await evaluate(`Bplayer.art.video.style.objectFit=${JSON.stringify(fit)};new Promise(resolve=>setTimeout(resolve,120))`);
+        const result = await evaluate(`(()=>{const art=Bplayer.art,video=art.video,host=art.template.$player.getBoundingClientRect(),media=video.getBoundingClientRect(),sub=art.template.$subtitle.getBoundingClientRect();const scale=(getComputedStyle(video).objectFit==='cover'?Math.max:Math.min)(media.width/video.videoWidth,media.height/video.videoHeight);let frameTop=Math.max(host.top,media.top+(media.height-video.videoHeight*scale)/2),frameBottom=Math.min(host.bottom,media.top+(media.height+video.videoHeight*scale)/2);const content=__BplayerDesktop.sidecars.content;if(content&&content.sampled){const picture=frameBottom-frameTop;frameTop+=picture*content.top;frameBottom=frameTop+picture*(content.bottom-content.top)}return{host:host.toJSON(),sub:sub.toJSON(),frameTop,frameBottom,content,text:art.template.$subtitle.textContent,time:art.currentTime,cues:__BplayerDesktop.sidecars.subtitleCount,ready:video.readyState,font:getComputedStyle(art.template.$subtitle).fontSize,shadow:getComputedStyle(art.template.$subtitle).textShadow,overflow:art.template.$subtitle.scrollHeight>art.template.$subtitle.clientHeight+1}})()`);
+        assert(result.text.includes('字幕测试'), JSON.stringify({ width, height, fit, result })); assert.equal(result.font, '18px'); assert.equal(result.shadow, 'none');
+        assert(result.sub.left >= result.host.left - 1 && result.sub.right <= result.host.right + 1);
+        assert(result.sub.top >= result.host.top - 1 && result.sub.bottom <= result.host.bottom - 11);
+        // 字幕底边 = 画面底边 − 可见画面高的 5%（2026-12-13 起不再是固定 12px）
+        const inset = Math.round((result.frameBottom - result.frameTop) * 0.05);
+        assert(Math.abs(result.sub.bottom - (result.frameBottom - inset)) <= 1.5, JSON.stringify(result));
+        assert.equal(result.overflow, false);
+        report.push({ width, height, fit, subtitleTop: result.sub.top, subtitleBottom: result.sub.bottom, content: result.content });
       }
     }
     await call('Emulation.clearDeviceMetricsOverride', {});
-    for (const position of ['inside', 'below']) {
-      await evaluate(`Bplayer.art.video.style.objectFit='contain';document.getElementById('subtitlePosition').value=${JSON.stringify(position)};document.getElementById('subtitlePosition').dispatchEvent(new Event('change'));new Promise(resolve=>setTimeout(resolve,200))`);
-      const screenshot = await call('Page.captureScreenshot', { format: 'png' });
-      fs.writeFileSync(path.join(__dirname, `subtitle-position-${position}.png`), Buffer.from(screenshot.data, 'base64'));
-    }
+    await evaluate(`Bplayer.art.video.style.objectFit='contain';new Promise(resolve=>setTimeout(resolve,200))`);
+    const screenshot = await call('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(__dirname, 'subtitle-position.png'), Buffer.from(screenshot.data, 'base64'));
     console.log(JSON.stringify({ passed: true, cases: report.length, report }, null, 2));
   } finally {
     try { await call('Emulation.clearDeviceMetricsOverride', {}); await evaluate(`if(AndroidPlayback.active)AndroidPlayback.exit();AndroidFiles.close();AndroidNavigation.clear();AndroidUI.setPlaybackActive(false);Object.keys(localStorage).filter(key=>key.startsWith('bplayer')).forEach(key=>localStorage.removeItem(key));Object.entries(${JSON.stringify(saved)}).forEach(([key,value])=>localStorage.setItem(key,value));true`); await call('Page.reload', {}); }

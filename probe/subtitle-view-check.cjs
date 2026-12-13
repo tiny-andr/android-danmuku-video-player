@@ -31,26 +31,30 @@ function fixture() {
 
 (async () => {
   const test = fixture(); const cue = { startTime: 1, endTime: 3, text: 'Safe &lt;words&gt; &amp;lt;' };
+  const SUB_BOTTOM_RATIO = 0.05; // 字幕底边离画面底边 = 可见画面高的 5%
   for (const [width, height] of [[845, 919], [415, 931], [931, 415], [720, 1200], [1200, 720]]) {
-    const options = { width, height, video: { x: 0, y: 0, width, height }, videoWidth: 1920, videoHeight: 820, fit: 'contain', textHeight: 26 };
+    const options = { width, height, video: { x: 0, y: 0, width, height }, videoWidth: 1920, videoHeight: 820, fit: 'contain' };
     const boxHeight = Math.min(height, width * 820 / 1920);
-    const frameBottom = (height + boxHeight) / 2;
+    const frameTop = (height - boxHeight) / 2, frameBottom = (height + boxHeight) / 2;
+    const inset = Math.round(boxHeight * SUB_BOTTOM_RATIO);
     const inside = test.placement(options);
-    assert(Math.abs(height - inside.bottom - (frameBottom - 12)) < 0.001);
-    assert.equal(inside.position, 'inside');
-    const below = test.placement({ ...options, position: 'below' });
-    assert.equal(below.position, frameBottom + 34 <= height - 12 ? 'below' : 'inside');
-    assert(height - below.bottom <= height - 12);
-    const cover = test.placement({ ...options, fit: 'cover', position: 'below' });
-    assert.equal(cover.position, 'inside'); assert.equal(cover.bottom, 12);
+    assert(Math.abs(height - inside.bottom - (frameBottom - inset)) < 0.001, JSON.stringify({ width, height, inside }));
+    assert(Math.abs(inside.maxHeight - (frameBottom - inset - frameTop - inset)) < 0.001);
+    // 烧录黑边：内容边界把画面框收窄到真实画面，字幕跟着上移
+    const narrow = test.placement({ ...options, content: { top: 0.1, bottom: 0.9, sampled: true } });
+    const contentTop = frameTop + boxHeight * 0.1, contentBottom = contentTop + boxHeight * 0.8;
+    const contentInset = Math.round((contentBottom - contentTop) * SUB_BOTTOM_RATIO);
+    assert(Math.abs(height - narrow.bottom - (contentBottom - contentInset)) < 0.001);
+    // 还没采到有效帧（sampled=false）时按整帧算
+    assert.equal(test.placement({ ...options, content: { top: 0.1, bottom: 0.9, sampled: false } }).bottom, inside.bottom);
+    const cover = test.placement({ ...options, fit: 'cover' });
+    assert(cover.bottom >= 12 && cover.bottom <= height);
     const controls = test.placement({ ...options, controls: 130 });
     assert(controls.bottom >= 142);
     const portrait = test.placement({ ...options, videoWidth: 720, videoHeight: 1280 });
     assert(portrait.left >= 0 && portrait.left + portrait.width <= width + 0.001);
   }
-  const shortFrame = test.placement({ width: 415, height: 931, video: { x: 0, y: 0, width: 415, height: 931 }, videoWidth: 1920, videoHeight: 200, fit: 'contain', textHeight: 75, position: 'below' });
-  assert.equal(shortFrame.position, 'below'); assert.equal(shortFrame.maxHeight, 75);
-  test.view.setPosition('below'); test.view.setPosition('inside');
+  test.view.setContent({ top: 0.1, bottom: 0.9, sampled: true }); test.view.setContent(null);
   const first = test.view.load('WEBVTT', () => true);
   assert.equal(test.nodes[0].track.mode, 'hidden');
   const firstNode = test.ready([cue]);
