@@ -386,6 +386,37 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
             " attachValid=" + view.lastAttachValid
     }
 
+    /**
+     * mpv 原生统计快照，供真机排查丢帧 / 卡顿（前端 `__bplayerMpvStats()` / 统计浮层用）。
+     *
+     * 全部用 [getPropertyString] 读：mpv 的帧计数是 int64，走 [getPropertyInt] 可能拿不到
+     * （返回 null —— `debug()` 里的 vo-drop-frame-count 因此一直是 -1）。数字交给前端按需
+     * Number()；读不到的值给空串，前端显示成 "-"。
+     */
+    @JavascriptInterface
+    fun stats(): String {
+        val lib = view.lib ?: return "{}"
+        fun read(key: String): String =
+            try { lib.getPropertyString(key) ?: "" } catch (_: Throwable) { "" }
+        val keys = arrayOf(
+            "vo-drop-frame-count", "decoder-frame-drop-count", "vo-delayed-frame-count",
+            "mistimed-frame-count", "display-fps", "container-fps", "estimated-vf-fps",
+            "video-bitrate", "audio-bitrate", "demuxer-cache-duration", "cache-speed",
+            "paused-for-cache", "hwdec-current", "video-params/pixelformat",
+            "video-params/w", "video-params/h", "time-pos", "duration", "file-size"
+        )
+        val sb = StringBuilder("{")
+        for ((index, key) in keys.withIndex()) {
+            if (index > 0) sb.append(',')
+            val value = read(key)
+            sb.append('"').append(key).append("\":\"")
+                .append(value.replace("\\", "\\\\").replace("\"", "\\\""))
+                .append('"')
+        }
+        sb.append('}')
+        return sb.toString()
+    }
+
     companion object {
         private val HEX_COLOR = Regex("^#[0-9a-fA-F]{6}$")
         /** 缩略图行数：行分辨率约 1%，够把烧录黑边量出来。 */

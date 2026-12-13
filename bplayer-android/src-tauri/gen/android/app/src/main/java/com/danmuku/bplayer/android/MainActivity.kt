@@ -340,7 +340,11 @@ class MainActivity : TauriActivity() {
        */
       @JavascriptInterface
       fun setVideoVisible(on: Boolean) {
-        runOnUiThread { mpvView?.visibility = if (on) View.VISIBLE else View.GONE }
+        runOnUiThread {
+          mpvView?.visibility = if (on) View.VISIBLE else View.GONE
+          // 离开播放页时把窗口帧率复位，别让 48/120Hz 之类的播放偏好留在首页。
+          if (!on) mpvView?.resetFrameRate()
+        }
       }
     }, "AndroidUI")
     setupMpv(webView)

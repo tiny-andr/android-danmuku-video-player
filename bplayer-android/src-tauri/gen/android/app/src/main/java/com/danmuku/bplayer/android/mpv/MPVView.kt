@@ -1,10 +1,13 @@
 package com.danmuku.bplayer.android.mpv
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.util.Log
 import android.view.Surface
 import android.view.TextureView
+import android.view.Display
 import dev.jdtech.mpv.MPVLib
 
 /**
@@ -36,7 +39,11 @@ class MPVView(context: Context) : TextureView(context), TextureView.SurfaceTextu
 
     private val observer = object : MPVLib.EventObserver {
         override fun event(eventId: Int) {
-            post { onEvent?.invoke(eventId) }
+            post {
+                onEvent?.invoke(eventId)
+                // 文件加载完成后才知道 container-fps；此时把内容帧率报给系统，切到匹配刷新率。
+                if (eventId == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) applyContentFrameRate(0)
+            }
         }
 
         override fun eventEndFile(reason: Int, error: Int) {
@@ -121,6 +128,94 @@ class MPVView(context: Context) : TextureView(context), TextureView.SurfaceTextu
         if (at > 0.0) lib.command(arrayOf("seek", at.toString(), "absolute"))
     }
 
+    /**
+     * 让屏幕刷新率跟随片源帧率，消除「固定刷新率 ≠ 帧率整数倍」造成的帧间距抖动（judder）。
+     *
+     * 症状：屏 50Hz 播 23.976fps，50/23.976 = 2.085 不是整数倍，每帧被显示 2 或 3 个刷新
+     * 周期，节奏忽长忽短，肉眼像「小丢帧」，但 mpv 的 vo/decoder/迟到/错时帧计数全是 0
+     * （解码没丢，丢的是显示节奏）。解决：把窗口的「首选显示模式」钉到与片源帧率成整数倍
+     * 的那一档（OPD2407 上 24p → 48Hz，60fps → 60Hz），用 preferredDisplayModeId 强制切换。
+     *
+     * container-fps 在 FILE_LOADED 时偶尔还没就绪，最多重试 2 次。仅 Android 11+ 生效。
+     */
+    private fun applyContentFrameRate(retry: Int) {
+        if (Build.VERSION.SDK_INT < 30) return
+        val lib = mpv ?: return
+        val fps: Double = runCatching { lib.getPropertyDouble("container-fps") }.getOrNull() ?: 0.0
+        if (!fps.isFinite() || fps <= 0.0) {
+            if (retry < 2) postDelayed({ applyContentFrameRate(retry + 1) }, 400)
+            return
+        }
+        val activity = context as? Activity ?: return
+        val mode = activity.display?.let { chooseModeFor(it, fps) }
+        activity.runOnUiThread {
+            try {
+                if (mode != null) {
+                    activity.window.attributes = activity.window.attributes.apply {
+                        preferredDisplayModeId = mode.modeId
+                        preferredRefreshRate = mode.refreshRate
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+            // 双保险：也向系统报一次内容帧率（部分 ROM 只认这条）。
+            try {
+                surface?.setFrameRate(
+                    fps.toFloat(),
+                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    Surface.CHANGE_FRAME_RATE_ALWAYS
+                )
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /**
+     * 在屏幕支持的刷新率里，挑一个与片源帧率成整数倍（误差 < 0.5%）的档位：
+     *   - 优先取「≥40Hz 且刷新率最低」的一档（24p → 48Hz，比 120/144Hz 抖动周期长得多、
+     *     也更省电；60fps → 60Hz；25fps → 50Hz）；
+     *   - 没有 ≥40Hz 的整数倍时，退回任意整数倍里刷新率最低的一档；
+     *   - 一个整数倍都没有（罕见）则返回 null，保持系统默认。
+     */
+    private fun chooseModeFor(display: Display, fps: Double): Display.Mode? {
+        var bestLow: Display.Mode? = null
+        var bestAny: Display.Mode? = null
+        for (mode in display.supportedModes) {
+            val rate = mode.refreshRate.toDouble()
+            if (rate <= 0.0) continue
+            val multiple = Math.round(rate / fps)
+            if (multiple < 1L) continue
+            val error = Math.abs(rate / (multiple * fps) - 1.0)
+            if (error > 0.005) continue
+            if (bestAny == null || rate < bestAny.refreshRate.toDouble()) bestAny = mode
+            if (rate >= 40.0 && (bestLow == null || rate < bestLow.refreshRate.toDouble())) bestLow = mode
+        }
+        return bestLow ?: bestAny
+    }
+
+    /** 退出播放时把窗口刷新率偏好复位成默认，别把 48Hz 之类的偏好带到首页/其它界面。 */
+    fun resetFrameRate() {
+        if (Build.VERSION.SDK_INT < 30) return
+        val activity = context as? Activity ?: return
+        activity.runOnUiThread {
+            try {
+                activity.window.attributes = activity.window.attributes.apply {
+                    preferredDisplayModeId = 0
+                    preferredRefreshRate = 0f
+                }
+            } catch (_: Throwable) {
+            }
+            try {
+                surface?.setFrameRate(
+                    0f,
+                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    Surface.CHANGE_FRAME_RATE_ALWAYS
+                )
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     // ---- TextureView.SurfaceTextureListener ----
 
     override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
@@ -141,6 +236,7 @@ class MPVView(context: Context) : TextureView(context), TextureView.SurfaceTextu
             if (file != null) {
                 lib.command(arrayOf("loadfile", file))
                 applyPendingStart(lib)
+                applyContentFrameRate(0)
             }
         } catch (e: Throwable) {
             lastError = e.message ?: e.toString()

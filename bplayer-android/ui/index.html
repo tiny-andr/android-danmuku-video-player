@@ -1720,13 +1720,13 @@
       if (subtitleView) subtitleView.setContent(null);
     }
     function sampleContentBounds() {
-      var bridge = window.AndroidMpv;
-      if (!bridge || typeof bridge.sampleContentBounds !== 'function') return;
-      // 软横屏时 mpv 把画面转了 90°，截图里的行与字幕布局的上下对不上，这一档不检测。
-      if (document.body && document.body.classList.contains('soft-rotate')) return;
-      try { bridge.sampleContentBounds(contentVideoToken); } catch (e) { }
+      // 2026-12-13：libmpv-release.aar 没带图像编码器，screenshot-to-file 必失败（见 AGENTS §7）。
+      // 而且它在 timeupdate 上每 ~1s 触发一次「抓帧→失败」，实测每次还带出一次音频 underrun，
+      // 是"每隔几秒卡一下"的噪声源之一。功能既然不可用就整段停掉：contentBounds 保持整帧
+      // （top=0/bottom=1），这正是取不到内容边界时的兜底行为，字幕位置不受影响。
+      return;
     }
-    // 播放中每秒最多采一次：截图要落盘 + 解码，没必要每个 timeupdate 都来一遍。
+    // 播放中每秒最多采一次（保留实现，当前已被上面的 return 停用）。
     function sampleContentBoundsThrottled() {
       var now = Date.now();
       if (now - contentSampleAt < 1000) return;

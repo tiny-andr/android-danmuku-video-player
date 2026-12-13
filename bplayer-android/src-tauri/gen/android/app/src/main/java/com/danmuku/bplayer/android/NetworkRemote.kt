@@ -71,10 +71,25 @@ internal class PositionedNetworkStream(
     // 单次远端读取可能受协商后的读上限限制（常见 64 KiB），循环把它填满，
     // 否则预读就白做了。
     var filled = 0
+    var retries = 0
     while (filled < want) {
-      val count = reader(position + filled, prefetch, filled, want - filled)
-      if (count <= 0) break
-      filled += count
+      val count = try {
+        reader(position + filled, prefetch, filled, want - filled)
+      } catch (error: Exception) {
+        if (retries >= 4) throw error
+        retries++
+        try { Thread.sleep(60) } catch (_: InterruptedException) { throw error }
+        continue
+      }
+      if (count > 0) { filled += count; retries = 0; continue }
+      // 读到 0：可能只是这一窗还没就绪（SMB 瞬时短读 / 连接重连）。别一读到 0 就把整条
+      // HTTP 响应掐断——那会让 mpv 收到 "Transferred a partial file" 进而判 EOF，网络片
+      // 表现为「播几秒回开头死循环」（2026-12-13 荣耀实测）。已读到一部分就交给上层，
+      // 下次再补；一个字节都没读到则重试几次（最多 4×60ms）再判失败。
+      if (filled > 0) break
+      if (retries >= 4) break
+      retries++
+      try { Thread.sleep(60) } catch (_: InterruptedException) { break }
     }
     if (filled <= 0) throw NetworkFailure("远端文件提前结束，请重新打开视频")
     prefetchStart = position
