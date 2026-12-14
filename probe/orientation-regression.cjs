@@ -61,6 +61,19 @@ function setting(action, key, value) {
     const locked = await evaluate('({viewport:[innerWidth,innerHeight],video:[Bplayer.art.video.videoWidth,Bplayer.art.video.videoHeight]})');
     assert(locked.viewport[0] < locked.viewport[1]);
     report.push({ name: 'system-rotation-locked', ...locked });
+
+    // 手动横屏后切集：屏幕方向与覆盖都必须保持（回归：beginLoading 曾把方向重置回 home，
+    // 锁竖屏手机上换一集先转回竖屏）。平板软横屏不改窗口方向，所以只比较前后是否一致。
+    await evaluate('document.getElementById("mRotateBtn").click();true');
+    await new Promise(resolve => setTimeout(resolve, 1600));
+    const manual = await evaluate('({landscape:innerWidth>innerHeight,state:AndroidUI.orientationState()})');
+    assert.match(manual.state, /override=landscape/);
+    await evaluate('__BplayerDesktop.loadVideo("/sdcard/Download/bplayer-test-portrait.mp4",null);true');
+    await until('!AndroidPlayback.loading&&Bplayer.art.video.readyState>=2');
+    const switched = await evaluate('({landscape:innerWidth>innerHeight,state:AndroidUI.orientationState()})');
+    assert.equal(switched.landscape, manual.landscape, '切集不能改变当前屏幕方向');
+    assert.match(switched.state, /override=landscape/, '切集必须保留手动方向覆盖');
+    report.push({ name: 'manual-landscape-survives-episode-switch', before: manual.landscape, after: switched.landscape });
     console.log(JSON.stringify({ passed: true, report }, null, 2));
   } finally {
     await evaluate('if(AndroidPlayback.active)window.__aAndroidBack();true').catch(() => {});

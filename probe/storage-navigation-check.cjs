@@ -51,13 +51,13 @@ class Element {
   scrollIntoView() {}
 }
 
-function environment() {
+function environment(seed) {
   const document = {
     createElement(tag) { return new Element(tag, document); },
     getElementById(id) { return [...document.head.querySelectorAll('#' + id), ...document.body.querySelectorAll('#' + id)][0] || null; },
   };
   document.head = new Element('head', document); document.body = new Element('body', document);
-  const values = new Map(); const calls = []; const thumbnails = []; const callerLayers = ['info', 'subtitlePanel'];
+  const values = new Map(Object.entries(seed || {})); const calls = []; const thumbnails = []; const callerLayers = ['info', 'subtitlePanel'];
   let offline = false; let deferred = null; let emptyDirectory = false; let invalidations = 0; let clears = 0;
   const sourceId = '11111111-1111-4111-8111-111111111111'; const root = '/@network/' + sourceId;
   const sources = Array.from({ length: 8 }, (_, index) => ({ id: index ? 'source-' + index : sourceId, name: 'NAS ' + index, host: 'nas-' + index, protocol: 'smb', share: 'Videos' }));
@@ -124,6 +124,31 @@ const serialize = value => JSON.parse(JSON.stringify(value));
   files.close(null); assert.equal(await picker, null); assert.equal(files.takeSelection(selectedPath), null);
   report.push('immutable one-shot file snapshot and restore without entries or credentials');
 
+  // 刷新目录：重新读同一份列表，必须回到第一条，不能沿用刷新前的滚动位置。
+  picker = files.open('file', null, '/sdcard/Refresh'); await settle();
+  get('aFileList').scrollTop = 280; get('aFileList').dispatchEvent({ type: 'scroll' });
+  get('aFileRefresh').click(); await settle();
+  assert.equal(get('aFileList').scrollTop, 0, '刷新目录后要回到列表最上面');
+  rows().find(row => row.dataset.path.endsWith('/Season')).click(); await settle();
+  files.back(); await settle();
+  assert.equal(get('aFileList').scrollTop, 0, '刷新后记住的是顶部位置，返回时不再停在半中央');
+  files.close(null); await picker;
+  report.push('refresh re-reads the directory and returns the list to the top');
+
+  // 网络存储的路径记忆只用于「从哪部片进来、退出就回哪」：旧版本残留的 lastDir/networkDir
+  // 不能让任何新入口直接跳进上次浏览的目录。
+  const remembered = environment({
+    'bplayer.android.networkDir': '/@network/' + '11111111-1111-4111-8111-111111111111' + '/Season',
+    'bplayer.android.lastDir': '/@network/' + '11111111-1111-4111-8111-111111111111' + '/Season',
+    'bplayer.android.localDir': '/sdcard/Download',
+  });
+  const freshPicker = remembered.window.AndroidFiles.open('file', 'network'); await settle();
+  const freshDoc = remembered.document;
+  assert.equal(freshDoc.getElementById('aFileHead').hidden, true, '网络入口必须从连接列表开始');
+  assert.equal(freshDoc.getElementById('aFileList').querySelectorAll('.aSource').length, 8, '旧 networkDir 不能跳过连接列表');
+  remembered.window.AndroidFiles.close(null); await freshPicker;
+  report.push('network entry ignores stale last-directory memory and starts at the source list');
+
   picker = files.open('dir', null, '/sdcard/Download'); await settle();
   assert(rows().filter(row => !row.querySelector('.aArrow')).every(row => row.disabled));
   get('aFileList').scrollTop = 230; get('aPickHere').click(); assert.equal(await picker, '/sdcard/Download');
@@ -144,16 +169,23 @@ const serialize = value => JSON.parse(JSON.stringify(value));
   report.push('source root returns to remembered sources list; sources and local root close picker');
 
   picker = files.open('file', null, '/sdcard/Download/Local'); await settle();
-  get('aNetworkTab').click(); await settle(); get('aFileList').querySelector('.aSourceOpen').click(); await settle(); rows()[0].click(); await settle();
+  get('aNetworkTab').click(); await settle();
+  assert.equal(get('aFileHead').hidden, true, '切到网络 tab 也从连接列表开始，不回到上次目录');
+  get('aFileList').querySelector('.aSourceOpen').click(); await settle();
+  rows()[0].click(); await settle();
   get('aLocalTab').click(); await settle(); assert.equal(get('aFilePath').textContent, '手机存储/Download/Local');
-  get('aNetworkTab').click(); await settle(); assert.equal(get('aFilePath').textContent, 'NAS 0/Season');
+  get('aNetworkTab').click(); await settle();
+  assert.equal(get('aFileHead').hidden, true, '再次切回网络 tab 仍从连接列表开始');
+  get('aFileList').querySelector('.aSourceOpen').click(); await settle();
+  rows()[0].click(); await settle();
+  assert.equal(get('aFilePath').textContent, 'NAS 0/Season');
   get('aFileList').scrollTop = 230; const networkAnchor = anchor();
   const networkPath = rows().find(row => row.dataset.path.endsWith('Episode04.mp4')).dataset.path; files.close(networkPath); await picker; const networkSnapshot = files.takeSelection(networkPath);
   env.setOffline(true); picker = files.restore(networkSnapshot); await settle();
   assert.equal(get('aFilePath').textContent, 'NAS 0/Season'); assert.match(get('aFileList').textContent, /Offline fixture/); assert(!get('aFileHead').hidden);
   env.setOffline(false); get('aFileList').querySelector('button').click(); await settle(); assert.deepEqual(anchor(), networkAnchor);
   files.close(null); await picker;
-  report.push('local/network positions independent; offline restore retains route and retry anchor');
+  report.push('local tab keeps its position; a playback snapshot restores the network route and retry anchor');
 
   let complete; const delayed = new Promise(resolve => { complete = resolve; }); env.defer(delayed);
   picker = files.open('file', null, '/sdcard/Slow'); await settle(); get('aNetworkTab').click(); await settle();

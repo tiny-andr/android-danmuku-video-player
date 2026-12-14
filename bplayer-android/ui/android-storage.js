@@ -55,15 +55,13 @@
   var noticeText = "";
   var noticeTicket = -1;
   var localDir = "/sdcard/Download";
-  var networkDir = "";
+  // 只记忆本地目录。网络存储不记忆「上次浏览到哪」：每次从连接列表开始，
+  // 只有从播放返回时由快照（snapshot）把用户送回原来的目录。见 showNetwork()。
   try {
     var rememberedLocal = localStorage.getItem("bplayer.android.localDir");
-    var rememberedNetwork = localStorage.getItem("bplayer.android.networkDir");
     var legacyDir = localStorage.getItem(LAST_DIR);
     if (rememberedLocal && !isNetwork(rememberedLocal)) localDir = rememberedLocal;
     else if (legacyDir && !isNetwork(legacyDir)) localDir = legacyDir;
-    if (rememberedNetwork !== null && (!rememberedNetwork || isNetwork(rememberedNetwork))) networkDir = rememberedNetwork;
-    else if (legacyDir && isNetwork(legacyDir)) networkDir = legacyDir;
   } catch (error) {}
   function routeKey() {
     return page === "sources" ? positionKey("sources") : page === "directory" ? positionKey(requestedDir) : "";
@@ -97,14 +95,16 @@
     return Object.freeze({ version: 1, mode: mode, section: section, requestedDir: requestedDir,
       sourceId: isNetwork(requestedDir) ? requestedDir.slice(PREFIX.length).split("/")[0] : "",
       sort: sortKey, descending: sortDescending, grid: useGrid(), position: position,
-      selectedPath: path, localDir: localDir, networkDir: networkDir,
+      selectedPath: path, localDir: localDir,
       sourcesPosition: copyPosition(positions.get(positionKey("sources"))) });
   }
   function persistDirectory(dir) {
-    if (isNetwork(dir)) networkDir = dir; else localDir = dir;
+    // 网络目录不落盘：从播放返回靠快照，普通入口一律回到连接列表。
+    if (isNetwork(dir)) return;
+    localDir = dir;
     try {
       localStorage.setItem(LAST_DIR, dir);
-      localStorage.setItem(isNetwork(dir) ? "bplayer.android.networkDir" : "bplayer.android.localDir", dir);
+      localStorage.setItem("bplayer.android.localDir", dir);
     } catch (error) {}
   }
   try {
@@ -267,7 +267,8 @@
     var head = node("div"); head.id = "aFileHead";
     var up = button("‹", goUp, "aIcon"); up.id = "aFileUp"; up.setAttribute("aria-label", "返回上一级");
     pathLabel = node("div"); pathLabel.id = "aFilePath";
-    var refresh = button("↻", function () { if (page === "directory") navigate(requestedDir); else showSources(); }, "aIcon");
+    var refresh = button("↻", function () { if (page === "directory") navigate(requestedDir, { resetScroll: true }); else showSources(); }, "aIcon");
+    refresh.id = "aFileRefresh";
     refresh.setAttribute("aria-label", "刷新目录");
     head.append(up, pathLabel, refresh);
     var tools = node("div"); tools.id = "aFileTools"; tools.hidden = true;
@@ -352,9 +353,9 @@
     footer.appendChild(pick);
   }
   function showLocal() { navigate(localDir); }
-  function showNetwork() {
-    if (networkDir) navigate(networkDir); else showSources();
-  }
+  // 每次进入网络存储都从连接列表开始（用户 2026-12-14 明确：路径记忆只用于「从哪部片
+  // 进来、退出就回哪」的播放返回，不能变成所有入口都停在上次浏览的目录）。
+  function showNetwork() { showSources(); }
   function goUp() {
     if (!mask || mask.hidden) return;
     if (!form.hidden) { showSources(); return; }
@@ -367,12 +368,17 @@
     }
     navigate(dir.replace(/\/[^/]+\/?$/, "") || "/");
   }
-  async function navigate(dir) {
-    ensure(); rememberPosition(); clearForm();
+  async function navigate(dir, options) {
+    ensure(); clearForm();
+    // resetScroll: 手动刷新目录（↻）。刷新是「重新读这一份列表」，不是回到历史位置，
+    // 必须从第一条开始显示；不记住刷新前的滚动位置。
+    var resetScroll = !!(options && options.resetScroll);
+    if (!resetScroll) rememberPosition();
     var ticket = ++generation;
     clearStaleNotice();   // 进入新目录：上一个目录留下的错误行不再适用
     dir = String(dir).replace(/\\/g, "/").replace(/\/+$/, "") || "/";
     requestedDir = dir; cwd = ""; page = "directory"; pageReady = false;
+    if (resetScroll) positions.delete(positionKey(dir));
     persistDirectory(dir);
     setSection(isNetwork(dir) ? "network" : "local");
     pathLabel.textContent = prettyPath(dir); pathLabel.title = pathLabel.textContent;
@@ -452,8 +458,7 @@
   async function showSources() {
     ensure(); rememberPosition(); clearForm(); var ticket = ++generation;
     clearStaleNotice();
-    page = "sources"; pageReady = false; requestedDir = ""; networkDir = "";
-    try { localStorage.setItem("bplayer.android.networkDir", ""); } catch (error) {}
+    page = "sources"; pageReady = false; requestedDir = "";
     setSection("network"); cwd = ""; updateFooter(false);
     document.getElementById("aFileHead").hidden = true;
     document.getElementById("aFileTools").hidden = true;
@@ -670,7 +675,6 @@
     if (!attachmentMode()) gridView = saved.grid === true;
     document.getElementById("aFileSort").value = sortKey; saveView();
     if (typeof saved.localDir === "string" && saved.localDir && !isNetwork(saved.localDir)) localDir = saved.localDir;
-    if (typeof saved.networkDir === "string" && (!saved.networkDir || isNetwork(saved.networkDir))) networkDir = saved.networkDir;
     positions.set(positionKey("sources"), copyPosition(saved.sourcesPosition));
     if (saved.requestedDir) {
       positions.set(positionKey(saved.requestedDir), copyPosition(saved.position));

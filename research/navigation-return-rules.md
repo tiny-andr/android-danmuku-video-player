@@ -19,7 +19,7 @@ Do not directly toggle registered layers from new code. Use `open`, `close`, or 
 
 `AndroidFiles.open(mode, section, startDir)` still resolves a selected path or null. `takeSelection(path)` transfers an immutable, one-use snapshot to the initiating flow. `restore(snapshot)` returns another picker promise, not a directory-ready promise.
 
-Snapshots contain directory/source identity, picker mode, sort/view preferences, selected path and a stable item/offset scroll anchor. They contain no directory entries, credentials or video data. Each storage tab retains its own directory. Parent/source-list positions are bounded in memory. An unavailable source restores its original route with an error and Retry rather than silently opening home.
+Snapshots contain directory/source identity, picker mode, sort/view preferences, selected path and a stable item/offset scroll anchor. They contain no directory entries, credentials or video data. The local tab reopens its last directory; **the network tab always starts at the saved-source list** and never resumes an old browsing path on a normal entry. Only a playback-return snapshot reopens the exact network directory and its scroll anchor — that is the designed "return where the movie was opened" behavior. Refreshing a directory re-reads it and returns the list to the top. Parent/source-list positions are bounded in memory. An unavailable source restores its original route with an error and Retry rather than silently opening home.
 
 ## Async work
 
@@ -28,7 +28,7 @@ Explicit folder scans use a navigation task token. Back cancels the task and res
 ## Validation
 
 - `node probe/navigation-core-check.cjs`: overlay nesting, sibling replacement, cleanup callbacks, task ownership, cancellation and scroll anchors.
-- `node probe/storage-navigation-check.cjs`: picker snapshots, folder mode, tab/directory/source hierarchy, sort/view anchors, offline Retry and stale results.
+- `node probe/storage-navigation-check.cjs`: picker snapshots, folder mode, tab/directory/source hierarchy, sort/view anchors, network entry ignoring stale last-directory memory, refresh returning to the top, offline Retry and stale results.
 - `node probe/navigation-device-check.cjs`: actual Android WebView with real local video decoding and deterministic in-page local/network directory fixtures. Tests nested panels, top/system Back, buffer readiness, lock, resume cancellation, load failure, explicit playlist, auto-next and cancelled folder scans. It restores browser/native test overrides, preferences and playback records, then reloads home. Requires an unlocked device and CDP forwarding; never run it during user playback.
 
 Fixture tests do not prove NAS permissions or network throughput. Separately, a saved SMB source and its existing H.264/AAC movie were read and played on the physical device; Back restored the same live network directory and file. No source credentials or remote files were modified.

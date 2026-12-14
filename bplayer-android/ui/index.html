@@ -1135,14 +1135,6 @@
     art.on('artplayerPluginDanmuku:config', function (opt) { saveConfig(opt); });
     art.on('artplayerPluginDanmuku:loaded', function (q) { debugQueue = q; });
     art.on('video:ended', function () { if (window.__BplayerNext) window.__BplayerNext(); });
-    // 跳转提示（2026-12-13 同步桌面版）：用户点进度条跳时间时，mpv 会短暂 buffering（实测 1–3 秒），
-    // timePos 不推进，看起来像卡死。桌面版左上角有 toast 提示"跳转到 XX:XX"，这里同步补一条。
-    art.on('seek', function (time) {
-      if (!Number.isFinite(time) || time < 0) return;
-      var h = Math.floor(time / 3600), m = Math.floor(time % 3600 / 60), s = Math.floor(time % 60);
-      var label = (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(s).padStart(2, '0');
-      toast('跳转到 ' + label, 2500);
-    });
 
     var v = document.querySelector('#player video');
     if (v) {

@@ -775,7 +775,10 @@
     window.AndroidPlayerTools.begin(path);
     ensureLoadPanel(); clearTimeout(loadTimer);
     requestedPath = path; expectedUrl = ""; loading = true; failedLoad = false; playing = false;
-    closeDanmakuSettings(); setVideoOrientation(0, 0);
+    // 切集不能重置方向（2026-12-14）：以前这里会把方向重置回 home，原生跟着清掉
+    // 用户手动覆盖，锁竖屏的手机上换一集就转回竖屏。方向只在退出播放
+    // （exitPlaying）时复位；这里保持当前方向和用户覆盖。
+    closeDanmakuSettings();
     releaseVideo();
     document.body.classList.add("m-playing");
     if (home) home.classList.add("hide");
