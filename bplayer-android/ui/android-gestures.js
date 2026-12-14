@@ -48,7 +48,7 @@
   function eligible(target, point) {
     if (!active || !owner || !window.AndroidUI) return false;
     if (window.AndroidPlayerTools && (window.AndroidPlayerTools.locked || window.AndroidPlayerTools.resumePending)) return false;
-    if (document.querySelector('#settingsMask:not([hidden]),#mInfo:not([hidden]),#aFileMask:not([hidden]),#mResumePrompt:not([hidden]),.block-panel:not([hidden]),#playlist.open')) return false;
+    if (document.querySelector('#settingsMask:not([hidden]),#mInfo:not([hidden]),#aFileMask:not([hidden]),#mResumePrompt:not([hidden]),.block-panel:not([hidden]),#playlist.open,#player .art-setting-show,.mDanControls.is-config-open')) return false;
     if (target.closest('button,input,select,textarea,a,.art-controls,.art-settings,.art-contextmenus,#mTop,#mPlayerActions,.apd-config-panel')) return false;
     return point.clientY > 52 && point.clientY < innerHeight - 62 && point.clientX > 12 && point.clientX < innerWidth - 12;
   }

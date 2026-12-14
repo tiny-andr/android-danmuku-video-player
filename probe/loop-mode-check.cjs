@@ -42,8 +42,8 @@ function extractFn(text, name) {
   throw new Error('函数 ' + name + ' 的大括号不配平');
 }
 
-const body = ['isLoopMode', 'nextEpisodeIndex'].map(name => extractFn(html, name)).join('\n');
-const { isLoopMode, nextEpisodeIndex } = vm.runInNewContext(body + '\n;({ isLoopMode: isLoopMode, nextEpisodeIndex: nextEpisodeIndex })');
+const body = ['isLoopMode', 'nextEpisodeIndex', 'manualNextIndex'].map(name => extractFn(html, name)).join('\n');
+const { isLoopMode, nextEpisodeIndex, manualNextIndex } = vm.runInNewContext(body + '\n;({ isLoopMode: isLoopMode, nextEpisodeIndex: nextEpisodeIndex, manualNextIndex: manualNextIndex })');
 
 let assertions = 0;
 function equal(actual, expected, message) { assertions++; assert.equal(actual, expected, message); }
@@ -91,6 +91,28 @@ equal(nextEpisodeIndex('list', 0, undefined, 0), -1);
 // ---- 未知档位按默认（列表循环）走 ----
 equal(nextEpisodeIndex('off', 2, 3, 0), 0);
 equal(nextEpisodeIndex(undefined, 0, 3, 0), 1);
+
+// ---- 手动「下一集」：列表顺序，单集循环也真的换片，随机不含当前集 ----
+equal(manualNextIndex('list', 0, 3, 0), 1);
+equal(manualNextIndex('list', 2, 3, 0), 0, '手动下一集末集回到第一集');
+equal(manualNextIndex('one', 1, 5, 0), 2, '手动点下一集在单集循环下也要换片');
+equal(manualNextIndex('one', 4, 5, 0), 0, '单集循环末集手动下一集回到第一集');
+equal(manualNextIndex('shuffle', 2, 5, () => 0), 0);
+equal(manualNextIndex('shuffle', 2, 5, () => 0.999999), 4);
+equal(manualNextIndex('shuffle', 2, 5, () => 0.5) !== 2, true, '随机下一集不挑回当前集');
+equal(manualNextIndex('off', 0, 3, 0), 1, '未知档位按列表顺序');
+equal(manualNextIndex('list', 0, 1, 0), -1, '只有一集 → 按钮不可用');
+equal(manualNextIndex('list', 0, 0, 0), -1);
+equal(manualNextIndex('list', -1, 3, 0), -1, '当前片不在列表里 → 按钮不可用');
+equal(manualNextIndex('list', 3, 3, 0), -1);
+
+// ---- 接线：控制栏「下一集」按钮 ----
+equal(html.includes('window.__BplayerNextEpisode'), true, '手动下一集必须有独立入口');
+equal(html.includes('window.__BplayerNextState'), true, '按钮可用性要有状态源');
+equal(html.includes('mountNextControl()'), true, '下一集按钮必须挂进控制栏');
+equal(html.includes("btn.id = 'ctlNext'"), true);
+equal(html.includes('__bplayerRefreshNext'), true, '换集/载入列表后要刷新按钮置灰状态');
+equal(html.includes('manualNextIndex(appSettings.loop'), true, '手动下一集走 manualNextIndex');
 
 // ---- 接线：齿轮菜单入口、换集不弹提示、提示改挂左上角 ----
 equal(html.includes('mountLoopSetting();'), true, '循环方式必须挂进齿轮菜单（art.setting.add）');

@@ -1049,6 +1049,7 @@
       if (!show && panelOpen && playing) { art.controls.show = true; return; }
       if (topbar && playing) topbar.classList.toggle("show", !!show);
       if (show) sizePlaybackControls();
+      if (show && window.__bplayerRefreshNext) window.__bplayerRefreshNext();
     });
     art.on("video:loadedmetadata", function () {
       if (matchesSource(art) && !failedLoad && art.video.videoWidth) setVideoOrientation(art.video.videoWidth, art.video.videoHeight);
@@ -1155,9 +1156,15 @@
       if (infoPanel && !infoPanel.hidden) fillInfo();
     });
     document.addEventListener("click", function (event) {
-      if (!document.querySelector(".mDanControls.is-config-open") || event.target.closest(".mDanControls")) return;
-      navigation.close("danmaku");
-      if (!event.target.closest("button,.art-controls,#mTop,#mInfo")) event.stopPropagation();
+      // 播放页/首页的浮层没有遮罩层：点画面空白处收起全部浮层。
+      // 必须在捕获阶段吞掉这一下 —— 否则同一次点击还会落到 Artplayer 上触发播放/暂停
+      // （齿轮与弹幕设置面板的点击也会被它们自己的 outside-click 再处理一遍）。
+      var top = navigation.top;
+      if (!top || !window.AndroidOverlayDismiss) return;
+      if (!window.AndroidOverlayDismiss.dismissible(top)) return;
+      if (!window.AndroidOverlayDismiss.blank(event.target)) return;
+      event.preventDefault(); event.stopPropagation();
+      navigation.clear();
     }, true);
     // 不再锁定方向：旋转后重排播放器（启动页靠 CSS 自动切竖排）
     window.addEventListener("orientationchange", function () {
