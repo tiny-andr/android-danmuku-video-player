@@ -1,6 +1,6 @@
 [package]
 name = "bplayer-android"
-version = "0.2.6"
+version = "0.2.7"
 description = "Bplayer Android 移植验证工程"
 edition = "2021"
 
@@ -39,4 +39,3 @@ strip = "debuginfo"
 # 而 PGS 慢的正是 libpgs 那段。首次编译会慢几分钟，之后是增量。
 [profile.dev.package."*"]
 opt-level = 2
-
