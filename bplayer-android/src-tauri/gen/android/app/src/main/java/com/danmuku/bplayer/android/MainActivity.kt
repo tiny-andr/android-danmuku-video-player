@@ -265,6 +265,7 @@ class MainActivity : TauriActivity() {
         if (!trustedPage()) return ""
         val accel = Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0)
         return "override=$playbackOrientationOverride" +
+            " shape=$playbackShape" +
             " requested=$requestedOrientation" +
             " config=${resources.configuration.orientation}" +
             " autoRotate=$accel" +
@@ -285,11 +286,16 @@ class MainActivity : TauriActivity() {
       fun setVideoOrientation(width: Int, height: Int) {
         if (!trustedPage()) return
         runOnUiThread {
-          playbackShape = if (width <= 0 || height <= 0) "home" else if (width > height) "landscape" else "portrait"
-          if (playbackShape == "home") {
+          if (width <= 0 || height <= 0) {
+            playbackShape = "home"
             playbackOrientationOverride = ""
             playbackBrightness = -1f
             window.attributes = window.attributes.apply { screenBrightness = -1f }
+          } else if (playbackShape == "home") {
+            // 只有本次播放会话的第一条视频按画面形状决定默认方向。切集不重算：
+            // MR.BONE 第 3 集 3840×2160、第 4 集 2160×2160，每集按形状重选会让屏幕
+            // 在横竖之间来回转（用户 2026-12-14 要求「怎么开始播的就怎么播下去」）。
+            playbackShape = if (width > height) "landscape" else "portrait"
           }
           applyPlaybackOrientation()
         }
