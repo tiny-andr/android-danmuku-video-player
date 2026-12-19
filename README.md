@@ -1,6 +1,6 @@
 # android-danmuku-video-player
 
-把 [Windows 版 Bplayer](https://github.com/tiny-andr/danmuku-video-player) 移植到 Android：本地与网络存储视频播放，带弹幕与外挂字幕。播放内核是 libmpv。
+欢迎查看 本播放器的PC版本[danmuku-video-player](https://github.com/tiny-andr/danmuku-video-player)
 
 <p align="center">
   <img src="docs/home-portrait.jpg" width="44%" alt="首页：竖屏">
