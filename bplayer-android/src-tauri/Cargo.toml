@@ -1,6 +1,6 @@
 [package]
 name = "bplayer-android"
-version = "0.2.7"
+version = "0.2.8"
 description = "Bplayer Android 移植验证工程"
 edition = "2021"
 
