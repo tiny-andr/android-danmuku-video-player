@@ -13,7 +13,6 @@ import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
 import java.io.File
@@ -27,12 +26,13 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 应用内自动升级（Android）：GitHub Release 发现 → 镜像回退下载 → 官方 digest 校验 → 系统安装器。
+ * 应用内自动升级（Android）：静态更新清单发现 → 镜像回退下载 → 清单 sha256 校验 → 系统安装器。
  *
  * 信任边界：
- * - 版本信息只来自 `api.github.com` 的 `/releases/latest`（TLS），且只认 draft=false / prerelease=false。
- * - 完整性只认 Release API 里 asset 的 `digest`（`sha256:<64 hex>`）；镜像自报的校验值一律不采信，
- *   digest 缺失时拒绝自动下载安装。
+ * - 版本信息只来自仓库 Release 下的静态清单 `latest.json`（GitHub HTTPS），清单由发版脚本生成并随 APK 上传；
+ *   version 必须匹配版本号格式，安装包只认当前构建类型对应的轨道（release 读 `asset`，debug 读 `debug`）。
+ * - 完整性只认清单里的 `sha256`（裸 64 位 hex，兼容旧的 `sha256:<64 hex>` 前缀）；镜像自报的校验值一律不采信，
+ *   校验值缺失或格式不对时拒绝自动下载安装。
  * - 安装包下载走原生 OkHttp（WebView fetch 受 CORS 限制不可用），先写 `.part`，sha256 与大小都吻合后
  *   才 rename 成最终文件，再从 cache/updates 经 FileProvider 交给系统安装器。
  *
@@ -63,11 +63,11 @@ internal class UpdateChecker(
     val assetName: String,
     val assetUrl: String,
     val size: Long,
-    /** `releases.latest` 的 `published_at` 原文（ISO 8601），仅用于弹窗展示。 */
+    /** 清单里的 `publishedAt` 原文（ISO 8601），仅用于弹窗展示。 */
     val publishedAt: String,
-    /** `releases.latest` 的 `body` 原文；按纯文本展示，不解析 markdown。 */
+    /** 清单里的 `notes` 原文；按纯文本展示，不解析 markdown。 */
     val notes: String,
-    /** 归一化后的 64 位小写 hex；为空表示官方未提供 digest，禁止自动安装。 */
+    /** 归一化后的 64 位小写 hex；为空表示清单未提供 sha256，禁止自动安装。 */
     val digest: String
   )
 
@@ -115,7 +115,7 @@ internal class UpdateChecker(
     .build()
   // 探测客户端：6 秒内没有首字节就换镜像。
   private val probeClient = downloadClient.newBuilder().callTimeout(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS).build()
-  // Release API 客户端：GitHub 官方接口，超时收紧。
+  // 更新清单客户端：GitHub 官方静态清单，超时收紧。
   private val apiClient = downloadClient.newBuilder()
     .connectTimeout(API_TIMEOUT_MS, TimeUnit.MILLISECONDS)
     .readTimeout(API_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -130,7 +130,7 @@ internal class UpdateChecker(
 
   /**
    * JS 入口：request(id, command, argsJson)，命令：
-   * - check              检查最新 Release（异步，完成后 reply）
+   * - check              检查最新版本（异步，完成后 reply）
    * - download           按镜像顺序下载当前发现的新版本（异步）
    * - cancel             取消正在进行的检查/下载，清理 .part，状态回到可重试
    * - install            用 FileProvider 调起系统安装器（同步，主线程）
@@ -238,58 +238,57 @@ internal class UpdateChecker(
   }
 
   private fun fetchRelease(): Release {
-    val request = Request.Builder().url(RELEASES_URL)
+    val request = Request.Builder().url(MANIFEST_URL)
       .header("User-Agent", USER_AGENT)
-      .header("Accept", "application/vnd.github+json")
-      .header("X-GitHub-Api-Version", "2022-11-28")
+      .header("Accept", "application/json")
       .build()
     val call = apiClient.newCall(request)
     activeCall = call
     val text = try {
       call.execute().use { response ->
-        if (response.code == 404) throw UpdateFailure("仓库还没有发布任何 Release")
+        if (response.code == 404) throw UpdateFailure("仓库还没有发布更新清单")
         if (!response.isSuccessful) throw UpdateFailure("GitHub 返回 HTTP ${response.code}")
         val body = response.body ?: throw UpdateFailure("GitHub 返回空响应")
         val bytes = body.bytes()
-        if (bytes.size > 4 * 1024 * 1024) throw UpdateFailure("Release 信息响应过大")
+        if (bytes.size > 4 * 1024 * 1024) throw UpdateFailure("更新清单响应过大")
         String(bytes, Charsets.UTF_8)
       }
     } finally {
       if (activeCall === call) activeCall = null
     }
-    val json = JSONObject(text)
-    if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
-      throw UpdateFailure("最新条目不是正式发布版本（draft / prerelease）")
+    val json = try {
+      JSONObject(text)
+    } catch (_: Exception) {
+      throw UpdateFailure("更新清单格式无效")
     }
-    val tag = json.optString("tag_name").trim()
-    if (tag.isEmpty()) throw UpdateFailure("Release 缺少 tag_name")
-    val version = versionOf(tag) ?: throw UpdateFailure("无法识别发布版本号：$tag")
-    val assets = json.optJSONArray("assets") ?: JSONArray()
-    val apks = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-      .filter { it.optString("name").endsWith(".apk", ignoreCase = true) }
-      .filter { !it.optString("name").contains("unsigned", ignoreCase = true) }
+    val version = versionOf(json.optString("version"))
+      ?: throw UpdateFailure("无法识别更新清单里的版本号：${json.optString("version").trim()}")
+    val tag = "v$version"
     // Debug and release builds ship side by side with independent signatures, so each one
     // must upgrade along its own track: a debug install that grabs the release APK cannot
-    // install it at all. Match the asset name against this build type first.
+    // install it at all. Read the dedicated manifest track and never fall back to the other.
     val wantsDebug = BuildConfig.DEBUG
-    val asset = apks.firstOrNull {
-      it.optString("name").contains("debug", ignoreCase = true) == wantsDebug
-    } ?: apks.firstOrNull()
-      ?: throw UpdateFailure("该版本没有 APK 安装包")
+    val track = if (wantsDebug) "debug" else "asset"
+    val asset = json.optJSONObject(track) ?: throw UpdateFailure(
+      if (wantsDebug) "该版本没有 debug 安装包" else "该版本没有 APK 安装包"
+    )
     val assetName = sanitizeName(asset.optString("name"))
-    if (assetName.isEmpty()) throw UpdateFailure("Release 的 APK 文件名不可用")
-    val url = validateAssetUrl(asset.optString("browser_download_url"))
-    val notes = json.optString("body").let { if (it.length > RELEASE_NOTES_LIMIT) it.take(RELEASE_NOTES_LIMIT) + "…" else it }
+    if (assetName.isEmpty()) throw UpdateFailure("更新清单里的安装包文件名不可用")
+    val url = validateAssetUrl(asset.optString("url"))
+    val notes = (if (json.isNull("notes")) "" else json.optString("notes")).let {
+      if (it.length > RELEASE_NOTES_LIMIT) it.take(RELEASE_NOTES_LIMIT) + "…" else it
+    }
+    val publishedAt = if (json.isNull("publishedAt")) "" else json.optString("publishedAt").trim()
     return Release(tag, version, assetName, url, asset.optLong("size", 0L),
-      json.optString("published_at").trim(), notes, normalizeDigest(asset.optString("digest")))
+      publishedAt, notes, normalizeDigest(asset.optString("sha256")))
   }
 
   /** 只接受本仓库 GitHub Release 的 HTTPS 下载地址；镜像前缀基于它拼接。 */
   private fun validateAssetUrl(raw: String): String {
-    val url = raw.trim().toHttpUrlOrNull() ?: throw UpdateFailure("Release 里的下载地址无效")
-    if (url.scheme != "https" || url.host != "github.com") throw UpdateFailure("Release 里的下载地址不是 GitHub HTTPS 地址")
+    val url = raw.trim().toHttpUrlOrNull() ?: throw UpdateFailure("更新清单里的下载地址无效")
+    if (url.scheme != "https" || url.host != "github.com") throw UpdateFailure("更新清单里的下载地址不是 GitHub HTTPS 地址")
     if (!url.encodedPath.startsWith("/tiny-andr/android-danmuku-video-player/releases/download/")) {
-      throw UpdateFailure("Release 里的下载地址不属于本仓库")
+      throw UpdateFailure("更新清单里的下载地址不属于本仓库")
     }
     return url.toString()
   }
@@ -310,7 +309,7 @@ internal class UpdateChecker(
       if (snapshot.phase != PHASE_AVAILABLE) return snapshot
     }
     return runChain(release!!, mirrorLimit = MIRRORS.size, maxBytes = 0L,
-      message = "正在从 GitHub Release 下载")
+      message = "正在从 GitHub 下载")
   }
 
   /**
@@ -416,7 +415,7 @@ internal class UpdateChecker(
               totalBytes = target.length(),
               mirror = mirror.label,
               error = "",
-              message = "下载完成，sha256 与 Release 一致",
+              message = "下载完成，sha256 与更新清单一致",
               canInstall = true,
               file = target.name
             )
@@ -516,7 +515,7 @@ internal class UpdateChecker(
     val file = File(updatesDirectory() ?: throw UpdateFailure("更新缓存目录不可用"), release.assetName)
     if (!file.isFile || file.length() <= 0L) throw UpdateFailure("安装包还没有下载完成，请先下载")
     if (release.size > 0 && file.length() != release.size) {
-      throw UpdateFailure("安装包大小与 Release 不一致，请删除后重新下载")
+      throw UpdateFailure("安装包大小与更新清单不一致，请删除后重新下载")
     }
     // Android 8+：用户没授权「安装未知应用」时 ACTION_VIEW 会静默失败，必须先检测并引导。
     if (!activity.packageManager.canRequestPackageInstalls()) {
@@ -675,12 +674,11 @@ internal class UpdateChecker(
     return 0
   }
 
-  /** `sha256:<64 hex>` → 小写 hex；格式不对或缺失返回 ""（= 不信任、拒绝自动安装）。 */
+  /** 裸 64 位 hex 或旧的 `sha256:<64 hex>` → 小写 hex；格式不对或缺失返回 ""（= 不信任、拒绝自动安装）。 */
   private fun normalizeDigest(raw: String): String {
     val value = raw.trim()
     val prefix = "sha256:"
-    if (!value.startsWith(prefix, ignoreCase = true)) return ""
-    val hex = value.substring(prefix.length).trim()
+    val hex = if (value.startsWith(prefix, ignoreCase = true)) value.substring(prefix.length).trim() else value
     return if (SHA256_PATTERN.matches(hex)) hex.lowercase() else ""
   }
 
@@ -753,7 +751,7 @@ internal class UpdateChecker(
   }
 
   private companion object {
-    const val RELEASES_URL = "https://api.github.com/repos/tiny-andr/android-danmuku-video-player/releases/latest"
+    const val MANIFEST_URL = "https://github.com/tiny-andr/android-danmuku-video-player/releases/latest/download/latest.json"
     const val USER_AGENT = "Bplayer-Android-Updater"
     const val UPDATES_DIRECTORY = "updates"
     const val CONNECT_TIMEOUT_MS = 10_000L

@@ -3148,7 +3148,7 @@
   });
 
   /* ---- 应用内升级（Android 桥 AndroidUpdate） ----
-     Kotlin 侧负责 Release 发现 / 镜像回退下载 / sha256 校验 / 调起系统安装器；
+     Kotlin 侧负责读取静态更新清单 / 镜像回退下载 / sha256 校验 / 调起系统安装器；
      这里只负责设置页那一行状态、发现新版本弹窗和进度轮询。
      桌面版没有这个桥：设置行保持隐藏，整块逻辑自然失效。 */
   var updateReplies = {};
@@ -3211,7 +3211,7 @@
     if (/sha256|校验|大小不符/.test(text)) return '安装包校验失败，可重试';
     if (/空间不足/.test(text)) return '存储空间不足';
     if (/取消/.test(text)) return '已取消，可重试';
-    if (/还没有发布|没有 APK|不属于本仓库|不是正式发布|无法识别发布版本号|缺少 tag_name/.test(text)) return '暂时没有可用的更新包';
+    if (/还没有发布|没有 APK|没有 debug 安装包|更新清单|清单里的安装包|不属于本仓库|不是正式发布|无法识别发布版本号|缺少 tag_name/.test(text)) return '暂时没有可用的更新包';
     if (/超时|网络|连接|服务器|DNS|HTTP/i.test(text)) return '网络错误，可重试';
     return '更新失败，可重试';
   }
