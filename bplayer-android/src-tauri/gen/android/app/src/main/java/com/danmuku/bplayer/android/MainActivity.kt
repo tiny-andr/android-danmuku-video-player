@@ -57,19 +57,26 @@ class MainActivity : TauriActivity() {
 
   private fun applyPlaybackOrientation() {
     val autoRotate = Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) != 0
-    // 大屏（折叠机展开内屏、平板）上 USER_LANDSCAPE / USER_PORTRAIT 依旧不生效，
-    // 只有显式 LANDSCAPE / PORTRAIT 能把视频按比例铺满；小屏保持跟随传感器的
-    // user 系列，避免手机被硬锁方向。
+    // 大屏（折叠机展开内屏、平板）绝不能主动请求横屏方向：荣耀折叠屏 VER-AN10 展开态
+    // （Android 17，屏幕 2156x2344）请求 LANDSCAPE 后系统不旋转整块屏，而是把应用窗口裁成
+    // 2156x1983 的「横向兼容窗口」，底部 361px 露出系统 Taskbar/桌面壁纸。窗口一变矮，
+    // mpv 只能在变矮的 surface 里居中：视频在 1983 高的窗口里上下黑边各约 385px，下面再
+    // 多出 361px 灰块——看起来就是画面偏上、底部一大坨空白。实测 USER_LANDSCAPE /
+    // SENSOR_LANDSCAPE 请求横屏时同样会被裁矮；LANDSCAPE 就是本应用回归里的直接触发器。
+    // 大屏改为 playbackShape 一律只跟随系统（USER，自动旋转开着时仍会随传感器转成真横屏）。
+    // 展开内屏接近方形，宽视频在完整窗口里本来就已占满屏宽、上下黑边对称，和 VLC 一样；
+    // 不再强迫系统横屏，也就不会出现兼容窗口。大屏手动「横屏」也走 USER，再由前端
+    // __softLandscape 兜底做软横屏（video-rotate）；显式 PORTRAIT 只保留给手动「竖屏」。
     val largeScreen = resources.configuration.smallestScreenWidthDp >= 600
     requestedOrientation = when {
       playbackShape == "home" -> ActivityInfo.SCREEN_ORIENTATION_USER
-      playbackOrientationOverride == "landscape" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+      playbackOrientationOverride == "landscape" ->
+        if (largeScreen) ActivityInfo.SCREEN_ORIENTATION_USER else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
       playbackOrientationOverride == "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
       !autoRotate -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
-      playbackShape == "landscape" ->
-        if (largeScreen) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
-      playbackShape == "portrait" ->
-        if (largeScreen) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+      largeScreen -> ActivityInfo.SCREEN_ORIENTATION_USER
+      playbackShape == "landscape" -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+      playbackShape == "portrait" -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
       else -> ActivityInfo.SCREEN_ORIENTATION_USER
     }
   }

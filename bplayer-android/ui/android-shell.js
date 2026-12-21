@@ -648,16 +648,24 @@
     document.getElementById("mRotateBtn").addEventListener("click", function () {
       if (!playing) return;
       navigation.close("danmaku");
-      var direction = innerWidth > innerHeight ? "portrait" : "landscape";
+      clearTimeout(rotateFallbackTimer); rotateFallbackTimer = 0;
+      // 已经处于软横屏时窗口仍是竖的，但按钮语义是「切回竖屏」。
+      var direction = (softRotateActive() || innerWidth > innerHeight) ? "portrait" : "landscape";
       try { if (window.AndroidUI && window.AndroidUI.setPlaybackOrientation) window.AndroidUI.setPlaybackOrientation(direction); } catch (e) { }
-      // 平板（sw>=600dp）系统会丢弃方向请求：1.2s 后窗口还没转，就改走软横屏（转画面+弹幕）。
+      // 大屏（sw>=600dp）系统会忽略/缩水方向请求：1.2s 后窗口还没转成比高更宽，就改走软横屏
+      // （mpv 转画面 + 弹幕层一起转，窗口本身保持满屏）。切回竖屏要同时退出软横屏并撤销待执行的回退。
       if (window.AndroidMpv && window.__softLandscape) {
         if (direction === "landscape") {
-          setTimeout(function () { if (innerWidth <= innerHeight) window.__softLandscape(true); }, 1200);
+          rotateFallbackTimer = setTimeout(function () {
+            rotateFallbackTimer = 0;
+            if (playing && innerWidth <= innerHeight) window.__softLandscape(true);
+            updateRotateButton();
+          }, 1200);
         } else {
           window.__softLandscape(false);
         }
       }
+      updateRotateButton();
       var art = window.Bplayer && window.Bplayer.art;
       if (art) art.controls.show = true;
     });
@@ -837,10 +845,17 @@
     try { if (window.AndroidUI && window.AndroidUI.setVideoOrientation) window.AndroidUI.setVideoOrientation(width || 0, height || 0); } catch (error) {}
   }
 
+  var rotateFallbackTimer = 0;
+
+  function softRotateActive() {
+    try { return !!(window.__softLandscapeActive && window.__softLandscapeActive()); } catch (error) { return false; }
+  }
+
   function updateRotateButton() {
     var button = document.getElementById("mRotateBtn");
     if (!button) return;
-    var label = innerWidth > innerHeight ? "竖屏" : "横屏";
+    // 软横屏时窗口尺寸没变（仍是竖的），但画面已转成横向观看，按钮要提供「竖屏」出口。
+    var label = (softRotateActive() || innerWidth > innerHeight) ? "竖屏" : "横屏";
     button.textContent = label;
     button.title = "切换为" + label;
     button.setAttribute("aria-label", "切换为" + label);
@@ -993,6 +1008,9 @@
     playing = false; loading = false; failedLoad = false; requestedPath = ""; expectedUrl = ""; clearTimeout(loadTimer);
     if (loadPanel) loadPanel.hidden = true;
     if (window.__BplayerDesktop && window.__BplayerDesktop.cancelLoad) window.__BplayerDesktop.cancelLoad();
+    // 退出播放要把软横屏和待执行的回退一起收掉，否则下一部片会带着 rotate(90°) 开始。
+    clearTimeout(rotateFallbackTimer); rotateFallbackTimer = 0;
+    try { if (window.__softLandscape) window.__softLandscape(false); } catch (error) {}
     releaseVideo();
     document.body.classList.remove("m-playing");
     if (home) home.classList.remove("hide");

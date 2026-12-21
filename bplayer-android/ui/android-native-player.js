@@ -288,7 +288,11 @@
    * 平板上的「横屏」只能这么做。只转画面层+弹幕层，控制条和顶栏保持竖持布局，
    * 所以不需要做触摸坐标映射（Chromium 自己处理 CSS transform 的命中测试）。
    */
+  // 软横屏是独立于窗口方向的第二状态：大屏上系统不真正旋转窗口时，按钮文案和再次点击
+  // 必须看它，不能只看 innerWidth > innerHeight（否则窗口仍是竖的，按钮会永远重复进入）。
+  var softLandscapeOn = false;
   function setSoftLandscape(on) {
+    on = !!on;
     var doc = root.document;
     var layer = doc.querySelector('.art-danmuku');
     if (on) {
@@ -303,8 +307,10 @@
       if (layer) layer.style.transform = '';
       bridge.setVideoRotation(0);
     }
+    softLandscapeOn = on;
   }
   root.__softLandscape = setSoftLandscape;
+  root.__softLandscapeActive = function () { return softLandscapeOn; };
 
   /** path 必须是 mpv 能直接打开的东西：绝对路径，或本机 Range 代理的 http URL。 */
   function open(path, startAt) {
