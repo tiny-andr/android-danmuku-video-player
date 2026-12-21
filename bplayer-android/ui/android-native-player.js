@@ -247,8 +247,6 @@
     // 垫片在暂停态不发 timeupdate（弹幕循环要停），但进度条和时间显示只认这个事件：
     // 暂停中拖动进度条、或刚暂停时，得手动补一发，否则 UI 停在旧秒数上。
     if (paused && moved) shim.emitTimeupdate();
-    // 画面尺寸/窗口方向都可能变，字幕位置每次推送时校准一次（内部有阈值去重）
-    syncSubtitlePlacement();
   }
 
   /**
@@ -282,21 +280,6 @@
   var lastSubPos = -1;
   // 上一次设过的字幕缩放系数，同上
   var lastSubScale = -1;
-
-  /**
-   * 把字幕钉在「视频画面」的底边，而不是窗口底边。
-   *
-   * mpv 的 `sub-pos` 是相对**窗口高度**的百分比，竖屏 letterbox 时画面只占中间一条，
-   * 用 100 会把字幕塞进下方黑边。这里复刻老版 `AndroidSubtitleView.placement()` 的
-   * contain 计算：画面按 min(窗口宽/视频宽, 窗口高/视频高) 缩放后居中，字幕底边取
-   * 画面底边再上移 12px。
-   */
-  function syncSubtitlePlacement() {
-    // 不再动态写 sub-pos：mpv 的 sub-pos 百分比基准是「视频画面」而不是窗口，
-    // 100 就已经是画面底边。之前按窗口高度折算出 62（竖屏 letterbox），
-    // 结果字幕被摆到画面中间 —— 这个换算本来就是错的。
-    // 位置保持 mpv 默认（sub-pos=100，画面底部）。
-  }
 
   /**
    * 软横屏：不改设备方向，把视频画面和弹幕层一起转 90°。

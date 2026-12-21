@@ -226,9 +226,8 @@ class AndroidMpv(private val view: MPVView, private val webView: WebView) {
     }
 
     /**
-     * 字幕纵向位置，百分比基准是**窗口高度**（mpv 的 sub-pos 语义），不是视频画面高度。
-     * 竖屏 letterbox 时画面底边只到窗口的六成左右，前端必须按实际画面矩形算出字幕底边
-     * 对应的窗口百分比再传进来，不能直接拿 100 当「画面底边」。
+     * 字幕纵向位置，百分比基准是**视频画面高度**（配合 MPVView 的
+     * `sub-use-margins=no` + `sub-margin-y=0`），范围 0..100。
      */
     @JavascriptInterface
     fun setSubPos(percent: Double) {

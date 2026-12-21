@@ -1752,8 +1752,8 @@
     // 黑边是烧死的、整片不变，所以只做单调更新（内容区只变大）：暗场镜头把黑边看得更厚
     // 只会让结果更保守，不会把字幕往下拽。整帧全黑 / 截不到帧时不更新，退回按整帧算。
     //
-    // 作用域：这一组必须留在 initDesktop() 内部，和 subtitleView / applySubtitleStyle /
-    // mpvSubPos 同一条作用域链——它们要互相读写。initDesktop() 之外的 createPlayer 只能
+    // 作用域：这一组必须留在 initDesktop() 内部，和 subtitleView / applySubtitleStyle
+    // 同一条作用域链——它们要互相读写。initDesktop() 之外的 createPlayer 只能
     // 在事件触发时经 window.__bplayerSampleContentBounds* 惰性取，不能按标识符直接引用
     // （createPlayer 可能先于 initDesktop 执行，直接引用会 ReferenceError）。
     var contentBounds = { top: 0, bottom: 1, sampled: false }; // 内容顶边 / 底边占画面框高度的比例
@@ -1795,7 +1795,7 @@
       if (!contentBounds.sampled || bottomFrac > contentBounds.bottom) contentBounds.bottom = bottomFrac;
       contentBounds.sampled = true;
       if (subtitleView) subtitleView.setContent(contentBounds);
-      applySubtitleStyle(); // 黑边量变了：Web 层与 mpv 的 sub-pos 都要跟着重排
+      applySubtitleStyle(); // 黑边量变了：Web 层字幕位置要跟着重排
     };
 
     function canSelectSidecar() {
@@ -1854,44 +1854,12 @@
     var MPV_SUB_COLORS = { '#ffffff': '#FFFFFF', '#ffff00': '#FFFF00', '#00ffff': '#00FFFF' };
     var MPV_SUB_PUSHED = { delay: null, scale: null, color: '', border: null, pos: null };
     var mpvSubVisible = null;
-    // 真机实测（荣耀 VER-AN10 竖屏，窗口 1060×2376）：sub-pos 的百分比基准是**窗口高度**，
-    // 画面底边只到 62%；libass 还会在文字框底部留一段行距，所以「字幕视觉底边百分比」
-    // ≈ 0.955 × sub-pos + 4.5% − 5.3% × 字号档位。这三个数由 sub-pos 0…100 逐档截图
-    // 拟合而来（glyph 底边像素 = 三分量直线），用于把手里的「画面底边」反解成 sub-pos。
-    var MPV_SUB_POS_SLOPE = 0.955;
-    var MPV_SUB_POS_MARGIN = 4.5;
-    var MPV_SUB_POS_SLACK = 5.3;
 
     // 18px（应用默认「小」）锚定 mpv 默认的 sub-scale=1：不改变没动过设置的人的观感，
     // 其余档位按比例放大。mpv 自己的默认字号比 CSS 18px 大，这是一次有意的取舍。
     function mpvSubScale(fontSize) {
       var scale = Number(fontSize) / 18;
       return Math.round(Math.max(0.5, Math.min(3, isFinite(scale) ? scale : 1)) * 1000) / 1000;
-    }
-
-    // 「画面内底部 / 画面下方」换算成 sub-pos 百分比：先复用 Web 层那套
-    // placement()（同一份画面矩形 → 字幕底边距离），得出字幕底边的窗口百分比，
-    // 再按上面的拟合关系反解成 mpv 需要的 sub-pos。
-    function mpvSubPos() {
-      var stage = art && art.template && art.template.$player;
-      var media = art && art.video;
-      if (!stage || !media || !stage.getBoundingClientRect || !media.getBoundingClientRect) return 100;
-      // 软横屏时 mpv 把画面转了 90°，前端拿到的 videoWidth/Height 是未旋转的，
-      // 按它算出的画面矩形是错的；这种情况退回 mpv 默认底部，不去猜。
-      if (document.body && document.body.classList.contains('soft-rotate')) return 100;
-      var bounds = stage.getBoundingClientRect(), box = media.getBoundingClientRect();
-      if (!(bounds.height > 0)) return 100;
-      var result = window.AndroidSubtitleView.placement({
-        width: bounds.width, height: bounds.height,
-        video: { x: box.left - bounds.left, y: box.top - bounds.top, width: box.width, height: box.height },
-        videoWidth: media.videoWidth, videoHeight: media.videoHeight,
-        fit: (window.getComputedStyle(media).objectFit || 'contain'),
-        content: contentBounds,
-        controls: 0
-      });
-      var percent = (bounds.height - result.bottom) / bounds.height * 100;
-      var percent2 = (percent - MPV_SUB_POS_MARGIN + MPV_SUB_POS_SLACK * mpvSubScale(subtitlePreferences.fontSize)) / MPV_SUB_POS_SLOPE;
-      return Math.round(Math.max(0, Math.min(100, isFinite(percent2) ? percent2 : 100)) * 100) / 100;
     }
 
     // 老内核的桥没有这几个方法（0.2.0 以前一套都没有），逐个探测再调：
@@ -1912,28 +1880,33 @@
       // CSS 描边是 0/2/4px 的八向阴影，libass 的 sub-border-size 以字号为基准，
       // 乘 1.5 后「标准」≈ mpv 默认粗细，「加粗」再翻一倍。
       pushMpvSubValue('border', 'setSubBorder', Math.max(0, Math.min(4, Number(subtitlePreferences.outline) || 0)) * 1.5);
-      // 位图字幕（PGS / VobSub）的 sub-pos 语义与文本字幕**不同**：mpv 对 image subtitle
-      // 只移动画布下半部的对象，按 (100-p)/100 × 画布高向上推移；文本字幕则是
-      // 「位置 = p% × 窗口高」。两者共用同一套百分比必然错一边。
-      // 位图给 100 = 位移量为 0，保持片源（蓝光）设计好的原始位置，这才是对的。
-      pushMpvSubValue('pos', 'setSubPos', mpvSubIsImage() ? 100 : mpvSubPos());
+      // 在 `sub-use-margins=no`、`sub-margin-y=0` 下，mpv 的 sub-pos 百分比基准是
+      // 视频画面高度。纯文本字幕（非 ASS/SSA、非位图）由播放器按底部定位：95 = 画面底边
+      // 上方 5%，与 AndroidSubtitleView 的 SUB_BOTTOM_RATIO=0.05 对齐（与 VLC 一样按
+      // 画面矩形定位、夹在画面内）。ASS/SSA 保留片源自带的 libass 定位，位图（PGS /
+      // VobSub）保留片源画布位置，二者都给 100 不位移（对齐 VLC：ASS/位图保留自身位置）。
+      // 另：位图字幕的 sub-pos 语义与文本字幕**不同**：mpv 对 image subtitle 只移动画布
+      // 下半部的对象，按 (100-p)/100 × 画布高向上推移；100 = 位移量为 0。
+      pushMpvSubValue('pos', 'setSubPos', mpvSubKeepsSourcePosition() ? 100 : 95);
     }
 
-    // 当前选中的字幕轨是不是位图（PGS / VobSub）。位图字幕的位置由片源画布决定，
-    // 前端按窗口百分比去挪只会把它推离原位置。
+    // 当前选中的字幕轨是否应保持片源自身的位置（ASS/SSA 的 libass 定位、位图的画布位置），
+    // 不走纯文本轨的底部定位。
     //
     // 判断依据是 codec 而不是 tracks() 里的 image 字段：实测 mpv 对
     // hdmv_pgs_subtitle 返回的 image 是 false（那个字段并不表示「位图字幕」），
-    // 照着它判断会让 PGS 走进文本分支、被塞一个窗口百分比，位置就飘了。
+    // 照着它判断会让 PGS 走进文本分支、被塞文本轨的 sub-pos，位置就飘了。
     var MPV_IMAGE_SUB_CODECS = /^(hdmv_pgs_subtitle|dvd_subtitle|dvb_subtitle|xsub)$/;
-    function mpvSubIsImage() {
+    var MPV_ASS_SUB_CODECS = /^(ass|ssa)$/;
+    function mpvSubKeepsSourcePosition() {
       if (!window.AndroidMpv || !AndroidMpv.tracks) return false;
       try {
         var list = JSON.parse(AndroidMpv.tracks() || '[]');
         for (var i = 0; i < list.length; i++) {
           var track = list[i];
           if (!track || track.type !== 'sub' || !track.selected) continue;
-          if (MPV_IMAGE_SUB_CODECS.test(String(track.codec || ''))) return true;
+          var codec = String(track.codec || '').toLowerCase();
+          if (MPV_IMAGE_SUB_CODECS.test(codec) || MPV_ASS_SUB_CODECS.test(codec)) return true;
         }
       } catch (e) { }
       return false;
@@ -2709,7 +2682,7 @@
 
     // 字幕条目分类（对齐桌面版的三类：外挂 / 内嵌文本 / 位图）。
     // mpv 模式下内嵌位图轨也是 kind='mpv' 且 external=false，靠 codec 区分文本与位图
-    // （和 mpvSubIsImage 同一条判据）；老 Web 层直接有 kind='bitmap'。
+    // （和 mpvSubKeepsSourcePosition 里的位图判据同一条）；老 Web 层直接有 kind='bitmap'。
     function subItemIsExternal(item) {
       return item.kind === 'ext' || item.kind === 'mpvFile' || (item.kind === 'mpv' && !!item.external);
     }

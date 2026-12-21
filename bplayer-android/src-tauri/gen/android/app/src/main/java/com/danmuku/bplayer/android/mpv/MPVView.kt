@@ -82,6 +82,11 @@ class MPVView(context: Context) : TextureView(context), TextureView.SurfaceTextu
         // 在那条关系被实测清楚之前，先不自己做补偿。
         created.setOptionString("sub-scale-by-window", "yes")
         created.setOptionString("image-subs-video-resolution", "no")
+        // 字幕按视频画面矩形定位并裁剪在画面内（对齐 VLC 的 SpuAreaFitInside），
+        // 不排进窗口 letterbox 黑边；sub-margin-y=0 去掉 libass 默认 34 的底边距，
+        // 位置完全由 sub-pos 控制（纯文本 95 = 画面底边上方 5%；ASS/SSA 与位图 100 保留片源位置）。
+        created.setOptionString("sub-use-margins", "no")
+        created.setOptionString("sub-margin-y", "0")
         // 切换字幕轨时，mpv 默认会向后 seek 到上一个视频关键帧（因为字幕流的关键帧
         // 和视频关键帧不一定对齐）。PC 上文件在本地，这个 seek 瞬间完成，用户无感；
         // Android 上如果文件在 NAS/SMB，seek 会触发 buffering，视频卡住 1-3 秒。
