@@ -49,6 +49,8 @@ android {
         // package installed on the phone is the one that was just built. Both tracks are
         // built back to back with the same BPLAYER_BUILD_STAMP so they stay comparable.
         buildConfigField("String", "BUILD_STAMP", "\"$bplayerBuildStamp\"")
+        // 测试口编译期门禁：默认关闭，仅 debug 构建覆盖为 true；release 恒为 false。
+        buildConfigField("boolean", "TEST_HOOKS", "false")
         // libmpv's AAR ships four ABIs (109 MiB unpacked). The app is arm64-only.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -82,6 +84,8 @@ android {
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
+            // 仅 debug 包编译测试口；启动仍需 Intent extra 携带合法 bplayerTestToken。
+            buildConfigField("boolean", "TEST_HOOKS", "true")
             packaging {
                 jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
                 jniLibs.keepDebugSymbols.add("*/armeabi-v7a/*.so")

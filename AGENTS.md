@@ -275,6 +275,14 @@ android-storage.js ─▶ AndroidNetwork ─▶ NetworkConnections ─▶ Smb/We
 
 **音轨菜单**：`android-audio.js` 的 `probe()` 在 `window.AndroidMpv` 存在时直接读 `tracks()`，`select()` 直接 `setAid`——不跑 ffprobe、不转码、不建缓存。旧的 `AndroidAudioNative` 转码链整体移出编译（源码在 `tmp/parked-audio/`）。
 
+### 4.10 测试口（bplayer-test-hook v1，仅 debug 显式开启）
+
+契约文档：`docs/test-hooks.md`（端点、动作表、testid、错误码、CLI 退出码、安全红线、扩展步骤）。
+
+- **Kotlin 原生层**：`TestHookPolicy.kt`（纯 Kotlin：`parseGating` 门禁/令牌正则/端口范围、SHA-256 + `MessageDigest.isEqual` 定长令牌比较、路由与状态码映射、信封构造，无 `android.*` import）；`TestControlServer.kt`（`NanoHTTPD("127.0.0.1", port)`，`/v1/health`、`/v1/state`、`/v1/action`，Host/Origin 校验、body ≤ 65536、`ReentrantLock` 串行分发、错误码映射）；`TestHookHost.kt`（按策略启停、`evaluateJavascript` 调 `window.__bplayerTest.dispatch`、`CompletableFuture` 回包匹配与 15 s 超时、响应 ≤ 262144 字符）。`MainActivity` 的 `AndroidUI` 新增 `testHookActive()` / `testHookReply(id, payload)`（均先 `trustedPage()`），`onCreate` 读取 Intent extra `bplayerTestToken`/`bplayerTestPort`，`onDestroy` 调 `testHook?.close()`。`build.gradle.kts` 的 `TEST_HOOKS` 默认 `false`、仅 debug 覆盖 `true`。
+- **页面门面**：`ui/bplayer-test-hook.js`（`window.__bplayerTest = { version, actions[9], active, snapshot, act, dispatch }`），非测试态 `act` 抛 `TEST_MODE_DISABLED`；`click` 只按 `[data-testid]` 找元素并 `.click()`，不按坐标、无 `eval`；`index.html` 在 `android-shell.js` 之后加载它。15 个 `data-testid` 契约见 `docs/test-hooks.md` §4。
+- **测试侧**：`probe/bplayer-test-client.cjs`（零依赖 `createClient`/`TestHookError`/`EXIT` + CLI `health|state|action`）、`probe/test-hook-run.ps1`（生成令牌、`am start` 带 extra、`adb forward`、`finally` 清理）、`probe/test-hook-smoke.cjs`、`probe/test-hook-gate.cjs`；纯 Node 检查 `test-id-contract-check.cjs` / `test-hook-gate-check.cjs` / `test-hook-facade-check.cjs` / `test-hook-client-check.cjs` / `test-hook-contract-check.cjs` 挂在 `npm run check:test-hooks` 末尾。JVM 单测为 `TestHookPolicyTest` / `TestControlServerTest`（Gradle 任务因 productFlavor 叫 `:app:testUniversalDebugUnitTest`）。
+
 ## 5. 构建与安装
 
 环境（本机已验证）：Windows、JDK 21、Android SDK 37、NDK `28.2.13676358`、Node 24、Rust arm64 target。`src-tauri/tauri` shim 必须存在，否则 Gradle 调用 Tauri CLI 会失败。
@@ -335,6 +343,7 @@ Audio conversion now works through the Android native bridge: local DTS/TrueHD/A
 
 ## 7. 注意的坑
 
+- **测试口只在 debug 且带 `bplayerTestToken` 启动，release 无端口**：`BuildConfig.TEST_HOOKS` 仅 debug 为 `true`，启动 Intent 还要带 `^[0-9a-fA-F]{32,128}$` 的 `bplayerTestToken`（可选 `bplayerTestPort`，缺省 9333），且只在 `onCreate` 读、`onNewIntent` 不重读；端口 9333 被占时静默不启动（`testHookActive=false`），设备测试先 `am force-stop` 再 `am start`，结束在 `finally` 里移除 `adb forward` 与进程环境里的令牌。契约与命令见 `docs/test-hooks.md`。
 - **`SurfaceView` 在 Tauri 里永远显示不出来，必须用 `TextureView`**（2026-11-18 实测，代价是五轮排查）。现象极具误导性：mpv 报 `vo=gpu configured=yes`、`attaches=2 attachValid=true`、`hwdec=mediacodec`、`android-surface-size` 正确，屏幕却全黑。根因是 Tauri 的 WebView 走自己的 `SurfaceControl` 合成层，那一层恒定压在 `SurfaceView` 的 media sublayer 之上，页面透明与否都挡。`setZOrderMediaOverlay(true)` 和 `setLayerType(LAYER_TYPE_HARDWARE)` 都无效；`setZOrderOnTop(true)` 能出画面但会把弹幕整个盖住。换成 `TextureView`（普通 View，走常规合成顺序，加在 content 的 index 0）才通。**另外 `TextureView.setBackgroundColor()` 会抛 `UnsupportedOperationException`**，别拿它做诊断填充。
 - **假 video 的方法必须可写**：垫片的 `define()` 只设了 `configurable`，Artplayer 在某些路径上会给 `$video.play` 重新赋值，报 `Cannot assign to read only property 'play'`。`define()` 里要补 `writable: true`。
 - **`currentTime` 变量不在 `setVideoFromUrl` 的作用域里**：想给 mpv 传路径只能在调用点（`loadVideoSource`）拿 `path` 自己算——本地路径原样传，`/@network/...` 必须先转成 `mediaUrl(path)`（`asset://` 是 WebView 私有协议，mpv 读不到）。

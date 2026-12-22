@@ -29,7 +29,7 @@ class SmbSharesTest {
       requests.add("stat:$relative")
       return RemoteStat("file", 100, 1710000000123)
     }
-    override fun open(relative: String, start: Long, length: Long, total: Long): InputStream {
+    override fun open(relative: String, start: Long, length: Long, total: Long, prefetchBytes: Int): InputStream {
       requests.add("open:$relative")
       return ByteArrayInputStream(ByteArray(length.toInt()))
     }

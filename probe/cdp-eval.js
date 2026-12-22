@@ -20,7 +20,7 @@ function getJson(url) {
 }
 
 (async () => {
-  const port = process.env.CDP_PORT || '9222';
+  const port = process.env.CDP_PORT || '9223';
   const list = await getJson('http://127.0.0.1:' + port + '/json/list');
   const page = list.find((p) => p.type === 'page');
   if (!page) throw new Error('no page target');

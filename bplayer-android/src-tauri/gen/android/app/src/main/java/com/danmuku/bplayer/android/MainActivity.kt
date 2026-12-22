@@ -43,6 +43,7 @@ class MainActivity : TauriActivity() {
   // AndroidAudioNative (the ffmpeg-kit transcode bridge) is parked: libmpv decodes audio
   // in-process, so there is no worker to talk to. See build.gradle.kts sourceSets.exclude.
   private var updateChecker: UpdateChecker? = null
+  private var testHook: TestHookHost? = null
   private var immersive = false
   private var playbackActive = false
   private var keepScreenOn = true
@@ -181,6 +182,19 @@ class MainActivity : TauriActivity() {
     contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION), false, rotationObserver)
     applyPlaybackOrientation()
     installCrashLogger()
+    // 测试口：只在 debug 构建且启动 Intent 显式带合法 bplayerTestToken 时开启回环 HTTP；
+    // 默认关闭、静默失败，不影响正常启动。只在 onCreate 读取 Intent（onNewIntent 不重读）。
+    testHook = TestHookHost(
+      applicationContext,
+      { webView },
+      { JSONObject().put("foreground", foreground).put("playbackActive", playbackActive) }
+    ).also {
+      it.startIfAllowed(
+        BuildConfig.TEST_HOOKS,
+        intent?.getStringExtra("bplayerTestToken"),
+        if (intent?.hasExtra("bplayerTestPort") == true) intent.getIntExtra("bplayerTestPort", -1) else null
+      )
+    }
 
     // 返回键交给网页决定：关闭文件浏览器 / 收起播放列表 / 退出播放页，最后才退出应用。
     // 网页的 window.__aAndroidBack 恒返回 true（退出应用是 JS 自己调 AndroidUI.exitApp），
@@ -361,6 +375,20 @@ class MainActivity : TauriActivity() {
       @JavascriptInterface
       fun buildKind(): String = if (!trustedPage()) "" else (if (BuildConfig.DEBUG) "debug " else "") + BuildConfig.BUILD_STAMP
 
+      /** 测试口是否已启动（仅 debug 且带合法 token 时为 true）；页面门面据此门控全部动作。 */
+      @JavascriptInterface
+      fun testHookActive(): Boolean {
+        if (!trustedPage()) return false
+        return testHook?.isActive == true
+      }
+
+      /** 页面门面回包：只转发到挂起 id 表，不执行任何页面回传内容。 */
+      @JavascriptInterface
+      fun testHookReply(id: String, payload: String) {
+        if (!trustedPage()) return
+        testHook?.complete(id, payload)
+      }
+
       /**
        * The video lives in its own surface below the page, so it has to be hidden explicitly
        * whenever the app leaves the playback stage (home, file browser) — otherwise the last
@@ -418,6 +446,8 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    testHook?.close()
+    testHook = null
     contentResolver.unregisterContentObserver(rotationObserver)
     playbackBrightness = -1f
     window.attributes = window.attributes.apply { screenBrightness = -1f }

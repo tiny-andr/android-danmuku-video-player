@@ -423,10 +423,10 @@
 <div class="wrap">
   <div class="toolbar">
     <div class="field">
-      <button type="button" id="btnOpenVideo" class="btn-folder" title="选择本地视频文件">🎬 打开视频</button>
-      <button type="button" id="btnOpenFolder" class="btn-folder" title="选择剧集文件夹，生成播放列表">📂 打开文件夹</button>
-      <button type="button" id="btnPlaylist" class="btn-folder" title="显示 / 隐藏剧集播放列表">📑 播放列表</button>
-      <button type="button" id="btnSettings" class="btn-folder" title="设置">⚙ 设置</button>
+      <button type="button" id="btnOpenVideo" data-testid="btn-open-video" class="btn-folder" title="选择本地视频文件">🎬 打开视频</button>
+      <button type="button" id="btnOpenFolder" data-testid="btn-open-folder" class="btn-folder" title="选择剧集文件夹，生成播放列表">📂 打开文件夹</button>
+      <button type="button" id="btnPlaylist" data-testid="btn-playlist" class="btn-folder" title="显示 / 隐藏剧集播放列表">📑 播放列表</button>
+      <button type="button" id="btnSettings" data-testid="btn-settings" class="btn-folder" title="设置">⚙ 设置</button>
     </div>
     <div class="chips">
       <div class="chip" id="chipVideo">未加载视频</div>
@@ -455,10 +455,10 @@
     <div class="info-item"><span class="info-k">弹幕数量</span><span class="info-v accent" id="infoCount">—</span></div>
     <div class="info-item"><span class="info-k">弹幕解析</span><span class="info-v" id="infoParse">—</span></div>
     <div class="info-item"><span class="info-k">当前进度</span><span class="info-v" id="infoTime">—</span></div>
-    <button type="button" class="btn-block" id="btnSubtitleEntry" title="选择字幕" hidden>📝 字幕</button>
-    <button type="button" class="btn-block" id="btnAudioEntry" title="选择音轨" hidden>🎵 音轨</button>
-    <button type="button" class="btn-block" id="btnDanmakuEntry" title="载入弹幕文件">💬 载入弹幕</button>
-    <button type="button" class="btn-block" id="btnBlockEntry" title="设置弹幕屏蔽词">🚫 弹幕屏蔽</button>
+    <button type="button" class="btn-block" id="btnSubtitleEntry" data-testid="btn-subtitle-entry" title="选择字幕" hidden>📝 字幕</button>
+    <button type="button" class="btn-block" id="btnAudioEntry" data-testid="btn-audio-entry" title="选择音轨" hidden>🎵 音轨</button>
+    <button type="button" class="btn-block" id="btnDanmakuEntry" data-testid="btn-danmaku-entry" title="载入弹幕文件">💬 载入弹幕</button>
+    <button type="button" class="btn-block" id="btnBlockEntry" data-testid="btn-block-entry" title="设置弹幕屏蔽词">🚫 弹幕屏蔽</button>
   </div>
 
   <div class="block-panel" id="densityPanel" hidden>
@@ -516,7 +516,7 @@
           <input type="number" id="subtitleDelay" inputmode="decimal" min="-10" max="10" step="0.1" value="0" />
           <span class="subtitle-unit">秒</span>
         </div>
-        <button type="button" id="subtitleDelayReset">时间归零</button>
+        <button type="button" id="subtitleDelayReset" data-testid="subtitle-delay-reset">时间归零</button>
       </div>
       <div class="subtitle-style-grid" role="group" aria-label="字幕样式">
         <label class="subtitle-field" for="subtitleFontSize">
@@ -562,7 +562,7 @@
       <div class="settings-head">
         <b>设置</b>
         <span class="spacer"></span>
-        <button type="button" id="settingsClose" title="关闭">✕</button>
+        <button type="button" id="settingsClose" data-testid="settings-close" title="关闭">✕</button>
       </div>
 
       <div class="settings-row">
@@ -585,8 +585,8 @@
         <div class="settings-update">
           <div class="settings-update-line" id="updateStatus">当前版本 —</div>
           <div class="settings-update-actions">
-            <button type="button" id="btnUpdateAction" class="primary">检查更新</button>
-            <button type="button" id="btnUpdateCancel" hidden>取消下载</button>
+            <button type="button" id="btnUpdateAction" data-testid="btn-update-action" class="primary">检查更新</button>
+            <button type="button" id="btnUpdateCancel" data-testid="btn-update-cancel" hidden>取消下载</button>
           </div>
         </div>
       </div>
@@ -631,6 +631,7 @@
 <script src="android-player-tools.js"></script>
 <script src="android-gestures.js"></script>
 <script src="android-shell.js"></script>
+<script src="bplayer-test-hook.js"></script>
 <script>
 (function () {
   'use strict';
@@ -1558,6 +1559,7 @@
     var btn = document.createElement('div');
     btn.className = 'art-control art-control-next';
     btn.id = 'ctlNext';
+    btn.setAttribute('data-testid', 'ctl-next');
     btn.title = '下一集';
     btn.setAttribute('role', 'button');
     btn.setAttribute('aria-label', '下一集');

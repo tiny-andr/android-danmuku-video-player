@@ -23,7 +23,7 @@ class NetworkConnectionsTest {
     override fun close() { onClose(); closes.incrementAndGet() }
     override fun list(relative: String): List<RemoteEntry> = emptyList()
     override fun stat(relative: String): RemoteStat = RemoteStat("file", 1)
-    override fun open(relative: String, start: Long, length: Long, total: Long): InputStream = ByteArrayInputStream(byteArrayOf(1))
+    override fun open(relative: String, start: Long, length: Long, total: Long, prefetchBytes: Int): InputStream = ByteArrayInputStream(byteArrayOf(1))
   }
 
   @Test fun reusesWithinRoleButSeparatesMediaAndMetadata() {

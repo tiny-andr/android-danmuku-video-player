@@ -619,12 +619,12 @@
     topbar = el("div");
     topbar.id = "mTop";
     topbar.innerHTML =
-      '<button type="button" class="mIconBtn" id="mBack" title="返回">‹</button>' +
+      '<button type="button" class="mIconBtn" id="mBack" data-testid="player-back" title="返回">‹</button>' +
       '<div class="mTitleBox"><div id="mTitle">—</div><div id="mDan"></div></div>' +
       '<button type="button" class="mIconBtn mDirectAction" id="mQuickAudio">音轨</button>' +
       '<button type="button" class="mIconBtn mDirectAction" id="mQuickSub">字幕</button>' +
       '<button type="button" class="mIconBtn mDirectAction" id="mQuickSettings">设置</button>' +
-      '<button type="button" class="mIconBtn" id="mRotateBtn" title="切换为横屏" aria-label="切换为横屏">横屏</button>' +
+      '<button type="button" class="mIconBtn" id="mRotateBtn" data-testid="player-rotate" title="切换为横屏" aria-label="切换为横屏">横屏</button>' +
       '<button type="button" class="mIconBtn" id="mInfoBtn" title="视频信息与功能">i</button>' +
       '<button type="button" class="mIconBtn" id="mPlBtn" title="播放列表">≡</button>';
     document.body.appendChild(topbar);
