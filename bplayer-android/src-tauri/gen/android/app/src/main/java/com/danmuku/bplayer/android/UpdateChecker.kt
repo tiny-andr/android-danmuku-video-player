@@ -31,6 +31,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 信任边界：
  * - 版本信息只来自仓库 Release 下的静态清单 `latest.json`（GitHub HTTPS），清单由发版脚本生成并随 APK 上传；
  *   version 必须匹配版本号格式，安装包只认当前构建类型对应的轨道（release 读 `asset`，debug 读 `debug`）。
+ *   两个轨道是独立命名的产品：`name` 必须精确等于该轨道按统一骨架派生的规范产物名
+ *   （`Bplayer-v<ver>-android-arm64.apk` / `Bplayer-Debug-v<ver>-android-arm64.apk`），`url` 必须精确指向
+ *   本仓库 `releases/download/v<ver>/<name>`；旧命名、跨轨资产、改架构标签或带额外字段的名字一律拒绝。
+ *   规则实现在 `UpdateArtifactPolicy`，名字与清单字段来自生成的 `AndroidArtifactNaming`（源头
+ *   `scripts/android-artifact-naming.mjs`）。
  * - 完整性只认清单里的 `sha256`（裸 64 位 hex，兼容旧的 `sha256:<64 hex>` 前缀）；镜像自报的校验值一律不采信，
  *   校验值缺失或格式不对时拒绝自动下载安装。
  * - 安装包下载走原生 OkHttp（WebView fetch 受 CORS 限制不可用），先写 `.part`，sha256 与大小都吻合后
@@ -263,18 +268,25 @@ internal class UpdateChecker(
     }
     val version = versionOf(json.optString("version"))
       ?: throw UpdateFailure("无法识别更新清单里的版本号：${json.optString("version").trim()}")
+    if (!UpdateArtifactPolicy.acceptsVersion(version)) {
+      throw UpdateFailure("更新清单里的版本号不是 主.次.修订 三段格式，无法对应规范安装包名：$version")
+    }
     val tag = "v$version"
     // Debug and release builds ship side by side with independent signatures, so each one
     // must upgrade along its own track: a debug install that grabs the release APK cannot
     // install it at all. Read the dedicated manifest track and never fall back to the other.
+    // The two tracks are independently named products ("Bplayer" vs "Bplayer-Debug"); a manifest
+    // entry is usable only when its name and URL are exactly what this track would publish.
     val wantsDebug = BuildConfig.DEBUG
-    val track = if (wantsDebug) "debug" else "asset"
-    val asset = json.optJSONObject(track) ?: throw UpdateFailure(
+    val expected = UpdateArtifactPolicy.expected(version, wantsDebug)
+    val asset = json.optJSONObject(expected.manifestField) ?: throw UpdateFailure(
       if (wantsDebug) "该版本没有 debug 安装包" else "该版本没有 APK 安装包"
     )
-    val assetName = sanitizeName(asset.optString("name"))
-    if (assetName.isEmpty()) throw UpdateFailure("更新清单里的安装包文件名不可用")
-    val url = validateAssetUrl(asset.optString("url"))
+    val assetName = asset.optString("name")
+    if (!UpdateArtifactPolicy.acceptsName(assetName, expected)) {
+      throw UpdateFailure("更新清单里的安装包文件名不符合命名规范（应为 ${expected.name}）")
+    }
+    val url = validateAssetUrl(asset.optString("url"), expected)
     val notes = (if (json.isNull("notes")) "" else json.optString("notes")).let {
       if (it.length > RELEASE_NOTES_LIMIT) it.take(RELEASE_NOTES_LIMIT) + "…" else it
     }
@@ -283,12 +295,19 @@ internal class UpdateChecker(
       publishedAt, notes, normalizeDigest(asset.optString("sha256")))
   }
 
-  /** 只接受本仓库 GitHub Release 的 HTTPS 下载地址；镜像前缀基于它拼接。 */
-  private fun validateAssetUrl(raw: String): String {
+  /**
+   * 只接受本仓库 GitHub Release 的 HTTPS 下载地址；镜像前缀基于它拼接。
+   * 正式路径必须传入 [expected]：地址要精确等于本轨道规范安装包的 Release URL（版本 tag 与文件名都一致）。
+   * `download_for_test` 不传 [expected]，只做通用的仓库前缀校验。
+   */
+  private fun validateAssetUrl(raw: String, expected: UpdateArtifactPolicy.Expected? = null): String {
     val url = raw.trim().toHttpUrlOrNull() ?: throw UpdateFailure("更新清单里的下载地址无效")
     if (url.scheme != "https" || url.host != "github.com") throw UpdateFailure("更新清单里的下载地址不是 GitHub HTTPS 地址")
     if (!url.encodedPath.startsWith("/tiny-andr/android-danmuku-video-player/releases/download/")) {
       throw UpdateFailure("更新清单里的下载地址不属于本仓库")
+    }
+    if (expected != null && !UpdateArtifactPolicy.acceptsUrl(url.toString(), expected)) {
+      throw UpdateFailure("更新清单里的下载地址与安装包不一致（应为 ${expected.url}）")
     }
     return url.toString()
   }
@@ -682,6 +701,10 @@ internal class UpdateChecker(
     return if (SHA256_PATTERN.matches(hex)) hex.lowercase() else ""
   }
 
+  /**
+   * 仅 `download_for_test`（debug 专用下载链路自测）清理调用方给的测试文件名；它永远不会成为正式更新的资产名。
+   * 正式清单的 `name` 不走这里，而是在 [fetchRelease] 里精确比对 [UpdateArtifactPolicy.acceptsName]。
+   */
   private fun sanitizeName(name: String): String {
     val cleaned = name.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
     return if (cleaned.length in 1..128 && cleaned.endsWith(".apk", ignoreCase = true)) cleaned else ""

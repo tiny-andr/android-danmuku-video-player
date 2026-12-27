@@ -28,6 +28,17 @@
 - Android 8.0（API 26）及以上，arm64
 - 系统 WebView（只承载界面与弹幕；解码、音频与字幕渲染都在 libmpv 里）
 
+## 下载
+
+安装包在 [GitHub Releases](https://github.com/tiny-andr/android-danmuku-video-player/releases/latest) 获取，文件名固定为 `<产品名称>-v<版本号>-android-arm64.apk`：
+
+| 包 | 文件名 | 说明 |
+|---|---|---|
+| **正式包（推荐）** | `Bplayer-v<版本号>-android-arm64.apk` | 产品名 `Bplayer`，日常使用装这个 |
+| debug 包 | `Bplayer-Debug-v<版本号>-android-arm64.apk` | 独立命名的产品 `Bplayer-Debug`，仅供调试；包名多 `.dbg` 后缀，与正式包不能互相覆盖安装 |
+
+GitHub 的资产列表按文件名字母排序，`Bplayer-Debug-…` 会显示在 `Bplayer-v…` 上面——这是正常现象，请认准正式包文件名 `Bplayer-v…`（没有 `-Debug`）。两者都只含 `arm64-v8a` 原生库。发布说明会另附正式包的直达链接。
+
 ## 构建
 
 需要 JDK 21、Android SDK、NDK `28.2.13676358`、Node 24。

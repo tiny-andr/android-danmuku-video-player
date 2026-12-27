@@ -33,7 +33,7 @@ bplayer-android/
     tauri.conf.json       frontendDist=../ui，assetProtocol 放行 /sdcard /storage
     tauri                 无扩展名 Node shim（Gradle 的 rust 任务需要）
     gen/android/          Tauri 生成的 Android 工程（MainActivity.kt、Manifest 在此）
-  scripts/                构建辅助脚本（stage-apk.mjs 复制 APK 并生成 dist/latest.json）
+  scripts/                构建辅助脚本（android-artifact-naming.mjs = APK 命名唯一来源；stage-apk.mjs 按它复制 APK 并生成 dist/latest.json）
   package.json            `npm run android:build`
 probe/
   cdp-eval.js             CDP 求值小工具（调试 WebView 用）
@@ -90,16 +90,25 @@ adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/release/app
 
 产物：`bplayer-android/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`（构建产物与 `node_modules`、`target`、Gradle `build/` 均已 gitignore）。
 
-**发布用固定目录 `bplayer-android/dist/`**：Gradle 的产物路径深、文件名固定不带版本、每次覆盖，发出去的包在本机不留痕迹。`npm run android:dist` = 两个构建 + `scripts/stage-apk.mjs`，后者从 `package.json` 读版本号把两个包复制成 APK 并生成 `latest.json`（UTF-8 多行；`notes` 取 `BPLAYER_RELEASE_NOTES` 环境变量，`publishedAt` 为当前 UTC ISO，`asset`/`debug` 各含 `name`/`size`/流式计算的 `sha256`/Release 下载 `url`）：
+**发布用固定目录 `bplayer-android/dist/`**：Gradle 的产物路径深、文件名固定不带版本、每次覆盖，发出去的包在本机不留痕迹。`npm run android:dist` = `npm run check:android-naming` + 两个构建（同一 `BPLAYER_BUILD_STAMP`）+ `scripts/stage-apk.mjs`。**所有产物名只从 `scripts/android-artifact-naming.mjs` 派生**（`androidTrackApkName` / `androidManifestEntry`，`stage-apk.mjs` 不再自己拼名字），脚本从 `package.json` 读版本号，把两个包复制成规范命名并生成 `latest.json`（UTF-8 多行；`notes` 取 `BPLAYER_RELEASE_NOTES` 环境变量，未设置时为空串；`publishedAt` 为当前 UTC ISO；`asset`/`debug` 各含 `name`/`size`/流式计算的 `sha256`/Release 下载 `url`）：
 
 ```
 bplayer-android/dist/
-  Bplayer-Android-<ver>.apk        正式包
-  Bplayer-Android-debug-<ver>.apk  debug 包
-  latest.json                      静态更新清单（UpdateChecker 数据源）
+  Bplayer-v<ver>-android-arm64.apk        正式包（产品 Bplayer，latest.json 轨道 asset）
+  Bplayer-Debug-v<ver>-android-arm64.apk  debug 包（独立命名的产品 Bplayer-Debug，latest.json 轨道 debug）
+  latest.json                             静态更新清单（UpdateChecker 数据源）
 ```
 
-发版一律从这里上传 APK 和 `latest.json`，不要再往 `H:\tmp` 之类的地方临时改名。命名顺序也是规则：GitHub 资产按文件名排序，`Bplayer-Android-0.2.0.apk` 与 `Bplayer-Android-debug-0.2.0.apk` 在 `Android-` 之后是 `0`(0x30) vs `d`(0x64)，所以正式包天然排在前面——版本号必须在 `debug` 之前，写反了用户一眼就点错。`dist/` 已 gitignore（二进制不进库），但留在项目内可追溯。
+**命名规则（全平台固定骨架，2026-12-27 起，旧 `Bplayer-Android-<ver>.apk` 写法作废）**：`<产品名称>-v<版本号>-<平台>-<架构>.<扩展名>`，任何平台都不改字段顺序、分隔符或标签大小写。
+
+- 正式产品名是 `Bplayer`：`strings.xml` 的 `app_name`/`main_activity_title` 与 `build.gradle.kts` 的 release `appName` 占位符都是它。`tauri.conf.json` 的 `productName` 是 Tauri 壳名 `Bplayer Android`（带空格，且 `Android` 是平台词），不符合产物产品名的字符集，不能拿来拼文件名。
+- 平台标签小写 `android`；两份 APK 都由 `abiFilters += "arm64-v8a"` 只打 arm64，包内实测只有 `lib/arm64-v8a/*.so`，所以架构标签是 `arm64`。写 `Android`、`arm64-v8a`、`aarch64`、`armv7`、`universal` 都是错的。
+- 版本号只在文件名里写成 `v<主>.<次>.<修订>`；`package.json`、`latest.json.version` 等元数据仍是裸 `0.2.9`。
+- **debug 不是版本后的后缀，而是独立命名的产品 `Bplayer-Debug`**：`Bplayer-Debug-v<ver>-android-arm64.apk` 与正式包同骨架，没有 `-debug`/`-release`/`-final` 之类的尾巴。manifest 的键仍叫 `asset`（正式）/`debug`（debug 构建），那只是清单字段名，不出现文件里。
+- Kotlin 侧不能 import JS，`AndroidArtifactNaming.kt` 由 `npm run android:naming` 从命名模块生成（`--check-kotlin` 可校验），**不要手改**；`npm run check:android-naming` 逐字节检查生成文件不漂移，并锁住名字、URL、排序事实与非法输入拒绝。
+- **排序**：GitHub Release 资产按文件名字母序展示，`Bplayer-Debug-v…`（`D`=0x44）排在 `Bplayer-v…`（`v`=0x76）**前面**——这是固定骨架下的正常结果，不要为排序破坏骨架。发布说明/README 用明确文字和链接把正式包 `Bplayer-v<ver>-android-arm64.apk` 放在最前面（debug 包标注「仅供调试，与正式包不能互相覆盖安装」）；GitHub 的资产顺序不受上传顺序影响。
+
+发版一律从这里上传新命名的 APK 和 `latest.json`，不要再往 `H:\tmp` 之类的地方临时改名。`dist/` 已 gitignore（二进制不进库），但留在项目内可追溯。
 
 ## 6. 已验证 / 已知限制
 
@@ -137,7 +146,7 @@ bplayer-android/dist/
 - 手机上的 ffmpeg 只有 **约 2x 实时**（真机实测：600 秒 AC3 片转 AAC，一分钟只推进约 130 秒音频），比桌面慢一个量级。这意味着：整段转码回退路径在一集 45 分钟片子上要跑 20 分钟以上；验证 eof 相关逻辑时不要按桌面速度估时间，几百秒的测试片就要等一两分钟。
 - 无线调试的 `5555` 端口会随手机休眠掉线（表现为 `adb: device not found`，`adb shell` 静默返回空）。探针脚本不要硬编码 `-s 192.168.1.6:5555`，应遍历 `adb devices` 里处于 `device` 状态的通道逐个试 `pidof`，用能跑通的那条。
 - WebView 的 devtools socket 只有 **debug 包**才有（形如 `@webview_devtools_remote_<pid>`）；release 包只剩一个不可连的 `@chrome_devtools_remote`。所以 CDP 真机验证一律装 debug 包，release 包只做功能抽查。
-- 上传 APK 到 GitHub Release：debug 包必须排在正式包**下面**，但 GitHub 的资产列表**按文件名排序、不是上传顺序**（上传先后对显示毫无影响）。`Bplayer-Android-0.1.4-debug.apk` 与 `Bplayer-Android-0.1.4.apk` 在第 21 个字符处是 `-`(0x2D) vs `.`(0x2E)，`-` 更小，所以 debug 会永远顶在最上面、用户一眼点错（debug 包带 `.debug` 包名、与正式包不覆盖安装、体积大一倍）。修法是把版本号后移：debug 命名成 `Bplayer-Android-debug-<ver>.apk`，正式包是 `Bplayer-Android-<ver>.apk`，这样 `0`(0x30) < `d`(0x64)，正式包才排前面。`UpdateChecker` 从 `latest.json` 的 `asset` / `debug` 轨道取包，改名不影响自动更新。发布时 `latest.json` 也要一并上传到 Release（`releases/latest/download/latest.json` 才能解析到）。
+- **GitHub 上 debug 资产排在正式包前面是现行命名的正常结果，不要为排序改骨架**（2026-12-27 改名）：GitHub 资产列表**按文件名字母排序、不是上传顺序**。固定骨架 `<产品名>-v<版本>-<平台>-<架构>.<扩展名>` 下正式包是 `Bplayer-v<ver>-android-arm64.apk`，debug 渠道作为独立命名的产品 `Bplayer-Debug` 是 `Bplayer-Debug-v<ver>-android-arm64.apk`；`Bplayer-` 之后 `D`(0x44) < `v`(0x76)，所以 debug 显示在上面。**不要**把版本号后移、调换平台/架构、给 debug 另造版本后后缀，或恢复旧规则 `Bplayer-Android-<ver>.apk` / `Bplayer-Android-debug-<ver>.apk`（旧规则已废止，旧名也不被新 `UpdateChecker` 接受）。正式包靠发布说明/README 的清晰文字和直接链接突出，debug 行标明仅供调试（`.dbg` 包名、独立签名，与正式包不能互相覆盖）。`UpdateChecker` 仍按构建类型读 `latest.json` 的 `asset`（正式）/`debug`（debug 构建）轨道，但现在 `name` 必须逐字符等于本轨道的规范产物名、`url` 必须精确等于本仓库 `https://github.com/tiny-andr/android-danmuku-video-player/releases/download/v<ver>/<name>`；规则在 `UpdateChecker.kt` + 纯策略 `UpdateArtifactPolicy.kt` + 生成的 `AndroidArtifactNaming.kt`，JVM 单测 `UpdateArtifactPolicyTest` 锁住。发布时新命名的两个 APK 与 `latest.json` 要一并上传（`releases/latest/download/latest.json` 才能解析到）。
 - **齿轮菜单只认 `art.setting.add()`**（2026-12-13）：Artplayer 的 setting 面板条目只有两个来源——`option.playbackRate / aspectRatio / flip / subtitleOffset` 生成的内置项，和 `option.settings` / `art.setting.add()` 传进去的自定义项。自己在控制栏塞一个按钮不会让它出现在齿轮里。`onSelect` 挂在父项上：叶子被点时 Artplayer 先把父项 tooltip 设成叶子文案，再用返回值覆盖，所以返回值要返回 `item.html`，否则父项右侧显示成 `[object Object]`。
 - **播完不能静默停住**：`__BplayerNext` 以前只在「还有下一集」时切集，末集播完就停、没有任何提示。现在任何一种循环方式都不能停：换过去还是当前这一集（单集循环 / 列表只有一集）或根本没有播放列表（`nextEpisodeIndex` 返回 `-1`）时都走 `replayCurrent()` 原地重播。随机播放必须在「除当前集以外的 len-1 个」里等概率挑——直接 `floor(rnd*len)` 会挑回当前集，等于单集循环。
 - **换集失败要有提示**：`desktopLoadVideo` 以前是裸调用，失败会变成 unhandled rejection，用户只看到画面停住。现在 `__BplayerNext` 里 `Promise.resolve(desktopLoadVideo(...)).catch(...)` 弹「切换失败」。注意 `desktopLoadVideo` 自己会吞掉 `loadVideoSource` 的错误并交给 `AndroidPlayback.fail()` 画在加载面板上，所以这条 catch 只兜 `begin()` 之前就抛出来的情况。
